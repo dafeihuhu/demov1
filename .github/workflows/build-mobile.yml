@@ -1,0 +1,89 @@
+name: Build Android APK & iOS Unsigned IPA (demov1)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  test-core-engine:
+    name: Run Core Engine & i18n Automated Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run Engine & Locale Test Suite
+        run: node tests/engine.test.mjs
+
+  build-android-apk:
+    name: Build Android Release APK
+    needs: test-core-engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+      - name: Prebuild Native Android Project
+        run: npx expo prebuild --platform android --no-install
+      - name: Build Release APK via Gradle
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: demov1-android-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+
+  build-ios-unsigned-ipa:
+    name: Build iOS Unsigned IPA (For Self-Signing)
+    needs: test-core-engine
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+      - name: Prebuild Native iOS Project
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install --repo-update
+      - name: Build Unsigned iOS App Bundle
+        working-directory: ios
+        run: |
+          WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME=${WORKSPACE%.xcworkspace}
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package Payload into Unsigned .ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" | head -n 1)
+          cp -R "$APP_PATH" Payload/
+          zip -qry demov1-ios-unsigned.ipa Payload
+      - name: Upload iOS Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: demov1-ios-unsigned-ipa
+          path: ios/demov1-ios-unsigned.ipa
