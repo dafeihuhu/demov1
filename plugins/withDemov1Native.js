@@ -1,5 +1,5 @@
-// Expo Config Plugin: Configures iOS App Group (WidgetKit + StoreKit 2) & Android Billing/Alarm/Widget metadata
-const { withInfoPlist, withEntitlementsPlist, withAndroidManifest } = require('@expo/config-plugins');
+// Expo Config Plugin: Configures iOS App Group (WidgetKit + StoreKit 2) & Android Billing/Alarm/Widget/Kotlin metadata
+const { withInfoPlist, withEntitlementsPlist, withAndroidManifest, withGradleProperties } = require('@expo/config-plugins');
 
 module.exports = function withDemov1Native(config) {
   config = withEntitlementsPlist(config, (mod) => {
@@ -19,6 +19,13 @@ module.exports = function withDemov1Native(config) {
     if (app) {
       app.$['android:allowBackup'] = 'true';
     }
+    return mod;
+  });
+
+  config = withGradleProperties(config, (mod) => {
+    const idx = mod.modResults.findIndex((p) => p.type === 'property' && p.key === 'android.kotlinVersion');
+    if (idx >= 0) mod.modResults[idx].value = '1.9.25';
+    else mod.modResults.push({ type: 'property', key: 'android.kotlinVersion', value: '1.9.25' });
     return mod;
   });
 
