@@ -90,9 +90,9 @@ export const WheelDurationModal: React.FC<WheelDurationModalProps> = ({
                 );
               })}
             </ScrollView>
-            <Text style={styles.unitLabel} pointerEvents="none">
-              {unitLabel}
-            </Text>
+            <View style={styles.unitLabelWrap} pointerEvents="none">
+              <Text style={styles.unitLabel}>{unitLabel}</Text>
+            </View>
           </View>
 
           <View style={styles.actions}>
@@ -165,10 +165,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1A1A1A',
   },
-  unitLabel: {
+  unitLabelWrap: {
     position: 'absolute',
     right: '33%',
     top: 78,
+  },
+  unitLabel: {
     fontSize: 15,
     fontWeight: '500',
     color: '#1A1A1A',
