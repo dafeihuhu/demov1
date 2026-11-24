@@ -1,5 +1,5 @@
 // Expo Config Plugin: Configures iOS App Group (WidgetKit + StoreKit 2) & Android Billing/Alarm/Widget/Kotlin metadata
-const { withInfoPlist, withEntitlementsPlist, withAndroidManifest, withGradleProperties } = require('@expo/config-plugins');
+const { withInfoPlist, withEntitlementsPlist, withAndroidManifest, withGradleProperties, withProjectBuildGradle } = require('@expo/config-plugins');
 
 module.exports = function withDemov1Native(config) {
   config = withEntitlementsPlist(config, (mod) => {
@@ -26,6 +26,16 @@ module.exports = function withDemov1Native(config) {
     const idx = mod.modResults.findIndex((p) => p.type === 'property' && p.key === 'android.kotlinVersion');
     if (idx >= 0) mod.modResults[idx].value = '1.9.25';
     else mod.modResults.push({ type: 'property', key: 'android.kotlinVersion', value: '1.9.25' });
+    return mod;
+  });
+
+  config = withProjectBuildGradle(config, (mod) => {
+    if (mod.modResults.language === 'groovy') {
+      mod.modResults.contents = mod.modResults.contents.replace(
+        /classpath\(['"]org\.jetbrains\.kotlin:kotlin-gradle-plugin['"]\)/g,
+        "classpath('org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.25')"
+      );
+    }
     return mod;
   });
 
