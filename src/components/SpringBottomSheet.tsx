@@ -1,9 +1,11 @@
-// V5/FINAL: Unified Spring Bottom Sheet (Stiffness 260, Damping 24, Backdrop 0.45, Zero Flash)
+// Unified Spring Bottom Sheet (Stiffness 260, Damping 24, Backdrop 0.45, Zero Flash, Keyboard & SafeArea aware)
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +13,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CloseIcon } from './Icons';
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 
@@ -27,6 +31,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
   onClose,
   children,
 }) => {
+  const insets = useSafeAreaInsets();
   const [mounted, setMounted] = useState(visible);
   const translateY = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -52,12 +57,12 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
       Animated.parallel([
         Animated.timing(translateY, {
           toValue: SCREEN_HEIGHT,
-          duration: 240,
+          duration: 220,
           useNativeDriver: true,
         }),
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 220,
+          duration: 200,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -69,21 +74,38 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
   if (!mounted) return null;
 
   return (
-    <Modal transparent visible={mounted} animationType="none" onRequestClose={onClose}>
-      <View style={styles.root}>
+    <Modal
+      transparent
+      statusBarTranslucent
+      visible={mounted}
+      animationType="none"
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
           <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]} />
         </Pressable>
 
-        <Animated.View style={[styles.panel, { transform: [{ translateY }] }]}>
+        <Animated.View
+          style={[
+            styles.panel,
+            {
+              paddingBottom: Math.max(20, insets.bottom + 12),
+              transform: [{ translateY }],
+            },
+          ]}
+        >
           <View style={styles.handle} />
           <View style={styles.header}>
             <View style={{ width: 32 }} />
             <Text style={styles.title} numberOfLines={1}>
               {title}
             </Text>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose} accessibilityLabel="关闭">
-              <Text style={styles.closeText}>✕</Text>
+            <TouchableOpacity style={styles.closeBtn} onPress={onClose} hitSlop={8}>
+              <CloseIcon size={16} color="#1A1A1A" />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -95,7 +117,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
             {children}
           </ScrollView>
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -110,38 +132,39 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
   },
   panel: {
+    backgroundColor: '#F8F8F8',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     maxHeight: '86%',
-    backgroundColor: '#F5F5F3',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    paddingBottom: 24,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -8 },
     shadowOpacity: 0.16,
-    shadowRadius: 24,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: -4 },
     elevation: 16,
   },
   handle: {
     width: 36,
     height: 4,
-    borderRadius: 2,
-    backgroundColor: '#D4D6D0',
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.16)',
     alignSelf: 'center',
     marginTop: 10,
+    marginBottom: 4,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E6E7E2',
+    paddingTop: 4,
+    paddingBottom: 12,
   },
   title: {
     fontSize: 16,
     fontWeight: '700',
     color: '#1A1A1A',
+    flex: 1,
+    textAlign: 'center',
   },
   closeBtn: {
     width: 32,
@@ -150,15 +173,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  closeText: {
-    fontSize: 16,
-    color: '#1A1A1A',
-  },
   body: {
     paddingHorizontal: 18,
   },
   bodyContent: {
-    paddingVertical: 14,
-    gap: 12,
+    paddingBottom: 18,
   },
 });

@@ -8,7 +8,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "prebuild": "expo prebuild",
-    "test": "node tests/engine.test.mjs"
+    "test": "node tests/engine.test.mjs && node tests/ui-audit.test.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "1.23.1",

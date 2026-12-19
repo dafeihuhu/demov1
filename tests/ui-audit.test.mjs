@@ -1,0 +1,88 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const root = path.resolve(process.cwd());
+const localesDir = path.join(root, 'src', 'locales');
+const localeFiles = ['zh-Hans.json', 'zh-Hant.json', 'en.json', 'ja.json', 'de.json', 'es.json', 'ko.json'];
+
+// 1. Verify all 7 locales have identical key sets
+const dicts = {};
+for (const f of localeFiles) {
+  dicts[f] = JSON.parse(fs.readFileSync(path.join(localesDir, f), 'utf8'));
+}
+const baseKeys = Object.keys(dicts['en.json']).sort();
+for (const f of localeFiles) {
+  const keys = Object.keys(dicts[f]).sort();
+  assert.deepEqual(keys, baseKeys, `Locale key mismatch in ${f}`);
+}
+console.log(`PASS [1/5] All 7 locales synchronized (${baseKeys.length} keys each)`);
+
+// 2. Verify every tr('...') key used in App.tsx and src/sheets/*.tsx exists in en.json
+const uiFiles = [
+  path.join(root, 'App.tsx'),
+  path.join(root, 'src', 'sheets', 'types.ts'),
+  path.join(root, 'src', 'sheets', 'TodoSheets.tsx'),
+  path.join(root, 'src', 'sheets', 'FocusSheets.tsx'),
+  path.join(root, 'src', 'sheets', 'MediaSheets.tsx'),
+  path.join(root, 'src', 'sheets', 'SettingsSheets.tsx'),
+];
+
+const missingKeys = new Set();
+const trRegex = /\btr\(['"]([a-zA-Z0-9_]+)['"]\)/g;
+for (const fp of uiFiles) {
+  const content = fs.readFileSync(fp, 'utf8');
+  let m;
+  while ((m = trRegex.exec(content)) !== null) {
+    if (!(m[1] in dicts['en.json'])) {
+      missingKeys.add(`${path.basename(fp)}:${m[1]}`);
+    }
+  }
+}
+assert.equal(missingKeys.size, 0, `Missing locale keys: ${[...missingKeys].join(', ')}`);
+console.log('PASS [2/5] Zero missing tr(...) keys across App.tsx & all sheet modules');
+
+// 3. Verify EVERY ActiveSheetType has both a title case in getSheetTitle AND a render case in App.tsx
+const typesSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'types.ts'), 'utf8');
+const appSrc = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
+const sheetUnionBlock = typesSrc.match(/export type ActiveSheetType =([\s\S]*?);/)?.[1] || '';
+const sheetNames = [...sheetUnionBlock.matchAll(/'([a-zA-Z0-9]+)'/g)].map((m) => m[1]);
+assert.ok(sheetNames.length >= 24, `Expected >=24 ActiveSheetType entries, got ${sheetNames.length}`);
+for (const name of sheetNames) {
+  assert.ok(typesSrc.includes(`case '${name}':`), `Missing title case for sheet: ${name}`);
+  assert.ok(appSrc.includes(`case '${name}':`), `Missing render case in App.tsx for sheet: ${name}`);
+}
+console.log(`PASS [3/5] All ${sheetNames.length} bottom sheets have exhaustive title + body rendering`);
+
+// 4. Verify ZERO emoji icons and ZERO hardcoded Chinese UI strings in App.tsx & sheets
+const forbiddenEmojis = ['🔍', '⏸', '⏹', '⚙', '🎵'];
+for (const fp of uiFiles) {
+  const content = fs.readFileSync(fp, 'utf8');
+  for (const em of forbiddenEmojis) {
+    assert.ok(!content.includes(em), `Forbidden emoji icon "${em}" found in ${path.basename(fp)}`);
+  }
+  // Check for Chinese characters outside comments and the single fallback check `=== '陪伴旅人'`
+  const stripped = content
+    .replace(/\/\/.*$/gm, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/state\.nickname === '陪伴旅人'/g, '');
+  const zhMatch = stripped.match(/[\u4e00-\u9fff]+/);
+  assert.equal(zhMatch, null, `Hardcoded Chinese "${zhMatch?.[0]}" found in ${path.basename(fp)}`);
+}
+console.log('PASS [4/5] Zero emoji icons & zero hardcoded Chinese UI strings in App.tsx and sheets');
+
+// 5. Verify platform fixes: SafeAreaProvider, KeyboardAvoidingView, statusBarTranslucent, pan mode, checkUpdate dual buttons
+const sheetCompSrc = fs.readFileSync(path.join(root, 'src', 'components', 'SpringBottomSheet.tsx'), 'utf8');
+const wheelSrc = fs.readFileSync(path.join(root, 'src', 'components', 'WheelDurationModal.tsx'), 'utf8');
+const appJson = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
+
+assert.ok(appSrc.includes('SafeAreaProvider') && appSrc.includes('useSafeAreaInsets'), 'Missing SafeAreaProvider/useSafeAreaInsets');
+assert.ok(appSrc.includes('top: insets.top + 12'), 'Toast must respect insets.top');
+assert.ok(appSrc.includes('!keyboardVisible'), 'TabBar/FAB must hide when keyboard is visible');
+assert.ok(appSrc.includes("centerModal === 'checkUpdate'") && appSrc.includes("tr('goUpdate')"), 'Check update modal must have Cancel/Update dual buttons');
+assert.ok(sheetCompSrc.includes('KeyboardAvoidingView') && sheetCompSrc.includes('statusBarTranslucent'), 'SpringBottomSheet must include KeyboardAvoidingView + statusBarTranslucent');
+assert.ok(wheelSrc.includes('statusBarTranslucent'), 'WheelDurationModal must include statusBarTranslucent');
+assert.equal(appJson.expo.android.softwareKeyboardLayoutMode, 'pan', 'app.json android softwareKeyboardLayoutMode must be pan');
+console.log('PASS [5/5] All iOS & Android platform fixes verified (SafeArea, Keyboard, StatusBar, Dual-Button Update)');
+
+console.log('\nALL 5 UI & REGRESSION AUDIT SUITES PASSED (0 errors)!');

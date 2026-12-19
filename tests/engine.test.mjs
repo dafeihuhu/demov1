@@ -189,10 +189,13 @@ const engSrc = fs.readFileSync(engineTsPath, 'utf8');
 const appSrc = fs.readFileSync(path.join(rootDir, 'App.tsx'), 'utf8');
 assert.ok(engSrc.includes('blurLevel * 0.4'), 'Gentle blur 0..20 -> 0..8px formula must exist');
 assert.ok(engSrc.includes('Math.max(baseScale, 1.25)'), 'Safe pan scale clamp must exist');
-assert.ok(
-  appSrc.includes('非强制消费。在每个续期日期前至少一天，你可随时在“设置”&gt;“Apple账户”中取消。方案将自动续期，直到取消为止。'),
-  'Apple auto-renewal compliance copy must match FINAL spec'
+const zhHans = JSON.parse(fs.readFileSync(path.join(rootDir, 'src', 'locales', 'zh-Hans.json'), 'utf8'));
+assert.equal(
+  zhHans.autoRenewNoticeIos,
+  '非强制消费。在每个续期日期前至少一天，你可随时在“设置”>“Apple账户”中取消。方案将自动续期，直到取消为止。',
+  'Apple auto-renewal compliance copy must match FINAL spec in zh-Hans.json'
 );
+assert.ok(zhHans.autoRenewNoticeAndroid.includes('Google Play'), 'Android auto-renewal copy must reference Google Play');
 assert.ok(!appSrc.includes('默认 #F8F8F8 背景'), 'User-facing copy must not contain #F8F8F8 color code');
 console.log('✓ [Test 6/6] 393:852 safe pan math, gentle blur, and V13/FINAL compliance copy verified\n');
 console.log('ALL 6 AUTOMATED VERIFICATION SUITES PASSED (0 errors)!');

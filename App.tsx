@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  AppState as RNAppState,
   Dimensions,
   Image,
-  Linking,
+  Keyboard,
   Modal,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -13,49 +13,82 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Vibration,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppState,
-  BUILTIN_SOUNDS,
+  canCreateOpenTask,
+  computeCalendarStreak,
+  computeImageTransform,
   createDefaultState,
   doesTaskOccurOnDate,
   formatDateKey,
-  formatRepeatTag,
-  getOpenTaskCount,
   isDayAllCompleted,
   isProActive,
   isTaskCompletedOnDate,
   offsetDateKey,
-  PRESET_BG_COLORS,
-  RepeatCustom,
-  RepeatMode,
-  STORE_PRICES,
+  resolveTaskSound,
   TaskItem,
   toggleTaskCompleteInState,
-  WIDGET_COLORS,
-  computeCalendarStreak,
-  computeImageTransform,
-  canCreateOpenTask,
 } from './src/core/engine';
-import { formatLocaleDate, LANGUAGE_OPTIONS, LangSetting, t } from './src/i18n';
+import { formatLocaleDate, LANGUAGE_OPTIONS, t } from './src/i18n';
 import {
-  activateProSubscription,
-  pickAudioFileForSound,
-  pickVideoForAudioExtraction,
   playTrimmedAudioRange,
-  stopActiveAudioPlayback,
   syncDailyReminderNotifications,
   syncOfflineEntitlementAndClock,
   syncWidgetSnapshot,
-  triggerFocusEndHaptic,
 } from './src/bridges/nativeModules';
 import { HeartIcon } from './src/components/HeartIcon';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  GearIcon,
+  MoreIcon,
+  MusicIcon,
+  PauseIcon,
+  PlayIcon,
+  SearchIcon,
+  StopIcon,
+} from './src/components/Icons';
 import { SpringBottomSheet } from './src/components/SpringBottomSheet';
 import { WheelDurationModal } from './src/components/WheelDurationModal';
+import {
+  ActiveSheetType,
+  BgDraft,
+  getSheetTitle,
+  SheetCommonProps,
+  TaskDraft,
+  TrimDraft,
+} from './src/sheets/types';
+import {
+  BatchImportSheet,
+  HabitPresetsSheet,
+  HeartColorSheet,
+  ListSelectorSheet,
+  TaskEditorSheet,
+  TodoMoreSheet,
+} from './src/sheets/TodoSheets';
+import { FocusMusicSheet, FocusSettingsSheet, FocusTagsSheet } from './src/sheets/FocusSheets';
+import { BgAdjustSheet, SoundMgrSheet, SoundTrimSheet, ThemeBgSheet } from './src/sheets/MediaSheets';
+import {
+  AboutSheet,
+  AuthSheet,
+  DailyReminderSheet,
+  FeedbackSheet,
+  LanguageSheet,
+  LocalBackupSheet,
+  NicknameSheet,
+  PaywallSheet,
+  TextDocSheet,
+  WidgetsSheet,
+} from './src/sheets/SettingsSheets';
 
 const STORAGE_KEY = '@demov1_final_mobile_state_v1';
 const TODAY_KEY = formatDateKey();
@@ -63,367 +96,569 @@ const YESTERDAY_KEY = offsetDateKey(-1);
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const TAB_ORDER: Array<AppState['tab']> = ['todo', 'focus', 'calendar', 'settings'];
 
-type ActiveSheetType =
-  | null
-  | 'taskEditor'
-  | 'listSelector'
-  | 'todoMore'
-  | 'batchImport'
-  | 'habitPresets'
-  | 'heartColor'
-  | 'focusSettings'
-  | 'focusTags'
-  | 'focusMusic'
-  | 'themeBg'
-  | 'bgAdjust'
-  | 'soundMgr'
-  | 'soundTrim'
-  | 'widgets'
-  | 'dailyReminder'
-  | 'language'
-  | 'localBackup'
-  | 'feedback'
-  | 'about'
-  | 'changelog'
-  | 'userAgreement'
-  | 'privacyPolicy'
-  | 'nickname'
-  | 'auth'
-  | 'paywall';
+function getFocusTotalSeconds(focus: AppState['focus']): number {
+  if (focus.mode === 'countdown') return Math.max(1, focus.customCountdownMin) * 60;
+  if (focus.phase === 'shortBreak') return Math.max(1, focus.shortBreakMin) * 60;
+  return Math.max(1, focus.pomodoroMin) * 60;
+}
 
-export default function App() {
+function AppInner() {
+  const insets = useSafeAreaInsets();
   const [state, setState] = useState<AppState>(() => createDefaultState(TODAY_KEY));
   const [activeSheet, setActiveSheet] = useState<ActiveSheetType>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
 
-  // Task Editor Draft
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [edTitle, setEdTitle] = useState('');
-  const [edDesc, setEdDesc] = useState('');
-  const [edListId, setEdListId] = useState('list-work');
-  const [edDate, setEdDate] = useState(TODAY_KEY);
-  const [edTime, setEdTime] = useState('');
-  const [edSound, setEdSound] = useState('inherit');
-  const [edRepeat, setEdRepeat] = useState<RepeatMode>('none');
-  const [edRepeatCustom, setEdRepeatCustom] = useState<RepeatCustom>({
-    type: 'weekly',
-    weekdays: [0],
-    monthDay: 1,
+  const [taskDraft, setTaskDraft] = useState<TaskDraft>({
+    editingTaskId: null,
+    title: '',
+    desc: '',
+    listId: 'list-work',
+    date: TODAY_KEY,
+    time: '',
+    sound: 'inherit',
+    repeat: 'none',
+    repeatCustom: { type: 'weekly', weekdays: [0], monthDay: 1 },
   });
   const [returnToTaskEditorAfterTrim, setReturnToTaskEditorAfterTrim] = useState(false);
 
-  // Sound Manager & Trim Draft
-  const [soundTab, setSoundTab] = useState<'builtin' | 'my'>('my');
-  const [trimMeta, setTrimMeta] = useState<{
-    uri: string;
-    fileName: string;
-    totalDur: number;
-    sizeLabel: string;
-    sourceType: 'video' | 'audio';
-  }>({ uri: '', fileName: '', totalDur: 30, sizeLabel: '1.2 MB', sourceType: 'video' });
-  const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(15);
-  const [trimName, setTrimName] = useState('');
+  const [trimDraft, setTrimDraft] = useState<TrimDraft>({
+    uri: '',
+    fileName: '',
+    totalDur: 30,
+    sizeLabel: '1.2 MB',
+    sourceType: 'video',
+    startSec: 0,
+    endSec: 15,
+    name: '',
+  });
 
-  // Theme Background & Adjust Draft
-  const [bgTab, setBgTab] = useState<'solid' | 'image'>('solid');
-  const [bgAdjustTarget, setBgAdjustTarget] = useState<'page' | 'porthole'>('page');
-  const [bgDraft, setBgDraft] = useState({
-    imageData: '' as string | null,
+  const [bgDraft, setBgDraft] = useState<BgDraft>({
+    target: 'page',
+    imageData: null,
     blur: 0,
     lightMask: 25,
-    cardOpacity: 90,
+    cardOpacity: 80,
     posX: 50,
     posY: 50,
     scale: 1.1,
   });
 
-  // Custom Inputs
-  const [customListName, setCustomListName] = useState('');
-  const [customHabitName, setCustomHabitName] = useState('');
-  const [batchText, setBatchText] = useState('');
-  const [newFocusTag, setNewFocusTag] = useState('');
-  const [nickInput, setNickInput] = useState('');
-  const [authIdentifier, setAuthIdentifier] = useState('');
-  const [selectedPlan, setSelectedPlan] = useState<'annual' | 'lifetime' | 'monthly'>('annual');
-
-  // Wheel & Center Modals
   const [wheelModal, setWheelModal] = useState<{
     visible: boolean;
+    target: 'pomodoro' | 'shortBreak' | 'countdown';
     title: string;
     initial: number;
-    target: 'pomodoro' | 'shortBreak' | 'countdown';
-  }>({ visible: false, title: '', initial: 25, target: 'pomodoro' });
-  const [centerAlert, setCenterAlert] = useState<{
-    visible: boolean;
-    type: 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe';
-  }>({ visible: false, type: 'timerEnded' });
+  }>({ visible: false, target: 'pomodoro', title: '', initial: 25 });
 
-  // Focus Timer Runtime
-  const [focusHasStarted, setFocusHasStarted] = useState(false);
+  const [centerModal, setCenterModal] = useState<
+    null | 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe'
+  >(null);
+
+  const [focusRunning, setFocusRunning] = useState(false);
+  const [focusElapsedSec, setFocusElapsedSec] = useState(0);
   const tabAnim = useRef(new Animated.Value(0)).current;
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showToast = (msg: string) => {
+  const tr = useCallback((key: string): string => String(t(key, state.lang)), [state.lang]);
+  const proActive = useMemo(() => isProActive(state), [state]);
+
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2200);
-  };
-
-  // Load persisted state + run offline entitlement & clock integrity check
-  useEffect(() => {
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = Object.assign(createDefaultState(TODAY_KEY), JSON.parse(raw));
-          const verified = await syncOfflineEntitlementAndClock(parsed);
-          setState(verified);
-        }
-      } catch {}
-    })();
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToastMsg(null), 2100);
   }, []);
 
-  // Persist state & sync widget snapshot
-  const updateState = (updater: (prev: AppState) => AppState) => {
+  const updateState = useCallback((updater: (prev: AppState) => AppState) => {
     setState((prev) => {
       const next = updater(prev);
       AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
       syncWidgetSnapshot(next).catch(() => {});
       return next;
     });
-  };
+  }, []);
 
-  // Sliding TabBar Pill Animation
+  // Track keyboard visibility so Android/iOS hide floating TabBar & FAB cleanly
   useEffect(() => {
-    const idx = Math.max(0, TAB_ORDER.indexOf(state.tab));
+    const showSub = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // Hydrate persisted state & run offline entitlement/clock integrity check
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        const base = raw ? { ...createDefaultState(TODAY_KEY), ...JSON.parse(raw) } : createDefaultState(TODAY_KEY);
+        const verified = await syncOfflineEntitlementAndClock(base);
+        setState(verified);
+      } catch {
+        setState(createDefaultState(TODAY_KEY));
+      }
+    })();
+
+    const sub = RNAppState.addEventListener('change', async (nextStatus) => {
+      if (nextStatus === 'active') {
+        setState((prev) => {
+          syncOfflineEntitlementAndClock(prev).then((v) => setState(v));
+          return prev;
+        });
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Sync Daily Reminder local notifications
+  useEffect(() => {
+    syncDailyReminderNotifications(state, 'demov1').catch(() => {});
+  }, [state.dailyReminder]);
+
+  // Animate bottom TabBar slider
+  useEffect(() => {
+    const idx = TAB_ORDER.indexOf(state.tab);
     Animated.spring(tabAnim, {
       toValue: idx,
-      stiffness: 260,
-      damping: 24,
+      stiffness: 280,
+      damping: 26,
       useNativeDriver: true,
     }).start();
   }, [state.tab]);
 
-  // Focus 1-second tick loop
+  // Focus timer tick loop
   useEffect(() => {
-    if (!state.focus.running) return;
+    if (!focusRunning) return;
     const timer = setInterval(() => {
-      setState((prev) => {
-        if (!prev.focus.running) return prev;
-        if (prev.focus.mode === 'countup') {
-          return {
-            ...prev,
-            focus: { ...prev.focus, elapsedSeconds: prev.focus.elapsedSeconds + 1 },
-          };
-        }
-        if (prev.focus.secondsLeft > 0) {
-          return {
-            ...prev,
-            focus: { ...prev.focus, secondsLeft: prev.focus.secondsLeft - 1 },
-          };
-        }
-        // Reached 00:00 -> Auto-settle & cycle phase without auto-starting next phase
-        triggerFocusEndHaptic(prev.focus.vibrate);
-        setCenterAlert({ visible: true, type: 'timerEnded' });
-        if (prev.focus.mode === 'pomodoro') {
-          if (prev.focus.phase === 'focus') {
-            const mins = prev.focus.pomodoroMin;
-            return {
-              ...prev,
-              focus: {
-                ...prev.focus,
-                running: false,
-                phase: 'shortBreak',
-                secondsLeft: prev.focus.shortBreakMin * 60,
-                todayFocusMin: prev.focus.todayFocusMin + mins,
-                weekFocusMin: prev.focus.weekFocusMin + mins,
-              },
-            };
+      setFocusElapsedSec((prev) => {
+        const next = prev + 1;
+        if (state.focus.mode !== 'countup') {
+          const totalSec = getFocusTotalSeconds(state.focus);
+          if (next >= totalSec) {
+            setFocusRunning(false);
+            const minsEarned = Math.max(1, Math.round(totalSec / 60));
+            if (state.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
+            updateState((p) => {
+              const nextPhase =
+                p.focus.mode === 'pomodoro'
+                  ? p.focus.phase === 'focus'
+                    ? 'shortBreak'
+                    : 'focus'
+                  : 'focus';
+              return {
+                ...p,
+                focus: {
+                  ...p.focus,
+                  todayFocusMin: p.focus.todayFocusMin + (p.focus.phase === 'focus' ? minsEarned : 0),
+                  weekFocusMin: p.focus.weekFocusMin + (p.focus.phase === 'focus' ? minsEarned : 0),
+                  phase: nextPhase,
+                },
+              };
+            });
+            if (!state.focus.silentRemind) {
+              setCenterModal('timerEnded');
+            }
+            return 0;
           }
-          return {
-            ...prev,
-            focus: {
-              ...prev.focus,
-              running: false,
-              phase: 'focus',
-              secondsLeft: prev.focus.pomodoroMin * 60,
-            },
-          };
         }
-        const cdMins = prev.focus.customCountdownMin;
-        return {
-          ...prev,
-          focus: {
-            ...prev.focus,
-            running: false,
-            secondsLeft: cdMins * 60,
-            todayFocusMin: prev.focus.todayFocusMin + cdMins,
-            weekFocusMin: prev.focus.weekFocusMin + cdMins,
-          },
-        };
+        return next;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [state.focus.running]);
+  }, [focusRunning, state.focus, updateState]);
 
-  const tr = (key: string) => String(t(key, state.lang));
-  const proActive = isProActive(state);
-  const cardBgColor = `rgba(255, 255, 255, ${((state.theme.page.cardOpacity ?? 90) / 100).toFixed(2)})`;
+  const playSoundById = useCallback(
+    (soundId: string) => {
+      const custom = state.customSounds.find((s) => s.id === soundId);
+      if (custom && proActive) {
+        playTrimmedAudioRange(custom.dataUrl, custom.startSec, custom.endSec);
+        return;
+      }
+      if (soundId !== 'silent') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+    },
+    [state.customSounds, proActive],
+  );
 
-  // Open Task Editor with 10-task quota check
-  const openTaskEditor = (taskId: string | null = null) => {
-    if (!taskId && !canCreateOpenTask(state, 1)) {
-      showToast('免费/已到期状态最多记录 10 条待办，续费 Pro 解锁无限条数');
+  const openTaskEditor = (task?: TaskItem, defaultDate?: string) => {
+    if (!task && !canCreateOpenTask(state, 1)) {
+      showToast(tr('limitReachedToast'));
       setActiveSheet('paywall');
       return;
     }
-    const existing = taskId ? state.tasks.find((x) => x.id === taskId) : null;
-    setEditingTaskId(taskId);
-    setEdTitle(existing?.title || '');
-    setEdDesc(existing?.desc || '');
-    setEdListId(existing?.listId || state.lists[0]?.id || 'list-work');
-    setEdDate(existing ? existing.dueDate || '' : state.tab === 'calendar' ? state.selectedCalDate : TODAY_KEY);
-    setEdTime(existing?.dueTime || '');
-    setEdSound(existing?.sound || 'inherit');
-    setEdRepeat(existing?.repeat || 'none');
-    setEdRepeatCustom(
-      existing?.repeatCustom || { type: 'weekly', weekdays: [0], monthDay: 1 }
-    );
+    if (task) {
+      setTaskDraft({
+        editingTaskId: task.id,
+        title: task.title,
+        desc: task.desc,
+        listId: task.listId,
+        date: task.dueDate || TODAY_KEY,
+        time: task.dueTime || '',
+        sound: task.sound || 'inherit',
+        repeat: task.repeat || 'none',
+        repeatCustom: task.repeatCustom || { type: 'weekly', weekdays: [0], monthDay: 1 },
+      });
+    } else {
+      setTaskDraft({
+        editingTaskId: null,
+        title: '',
+        desc: '',
+        listId: state.selectedListId === 'all' ? state.lists[0]?.id || 'list-work' : state.selectedListId,
+        date: defaultDate || TODAY_KEY,
+        time: '',
+        sound: 'inherit',
+        repeat: 'none',
+        repeatCustom: { type: 'weekly', weekdays: [0], monthDay: 1 },
+      });
+    }
     setActiveSheet('taskEditor');
   };
 
-  const saveTaskFromEditor = () => {
-    if (!edTitle.trim()) {
+  const handleSaveTask = () => {
+    const title = taskDraft.title.trim();
+    if (!title) {
       showToast(tr('enterTaskTitle'));
       return;
     }
-    if (!editingTaskId && !canCreateOpenTask(state, 1)) {
+    if (!taskDraft.editingTaskId && !canCreateOpenTask(state, 1)) {
+      showToast(tr('limitReachedToast'));
       setActiveSheet('paywall');
       return;
     }
-    updateState((prev) => {
-      const payload: Partial<TaskItem> = {
-        title: edTitle.trim(),
-        desc: edDesc,
-        listId: edListId,
-        dueDate: edDate || null,
-        dueTime: edTime || null,
-        sound: edSound,
-        repeat: edRepeat,
-        repeatCustom: edRepeat === 'custom' ? edRepeatCustom : null,
-      };
-      if (editingTaskId) {
+    updateState((p) => {
+      if (taskDraft.editingTaskId) {
         return {
-          ...prev,
-          tasks: prev.tasks.map((x) => (x.id === editingTaskId ? { ...x, ...payload } : x)),
+          ...p,
+          tasks: p.tasks.map((tk) =>
+            tk.id === taskDraft.editingTaskId
+              ? {
+                  ...tk,
+                  title,
+                  desc: taskDraft.desc.trim(),
+                  listId: taskDraft.listId,
+                  dueDate: taskDraft.date || null,
+                  dueTime: taskDraft.time || null,
+                  sound: taskDraft.sound,
+                  repeat: taskDraft.repeat,
+                  repeatCustom: taskDraft.repeat === 'custom' ? taskDraft.repeatCustom : null,
+                }
+              : tk,
+          ),
         };
       }
       const newTask: TaskItem = {
         id: 't-' + Date.now(),
-        title: edTitle.trim(),
-        desc: edDesc,
-        listId: edListId,
-        dueDate: edDate || null,
-        dueTime: edTime || null,
-        sound: edSound,
-        repeat: edRepeat,
-        repeatCustom: edRepeat === 'custom' ? edRepeatCustom : null,
+        listId: taskDraft.listId,
+        title,
+        desc: taskDraft.desc.trim(),
+        dueDate: taskDraft.date || TODAY_KEY,
+        dueTime: taskDraft.time || null,
+        repeat: taskDraft.repeat,
+        repeatCustom: taskDraft.repeat === 'custom' ? taskDraft.repeatCustom : null,
         status: 'open',
+        sound: taskDraft.sound,
         streak: 0,
         subtasks: [],
       };
-      return { ...prev, tasks: [newTask, ...prev.tasks] };
+      return { ...p, tasks: [newTask, ...p.tasks] };
     });
     setActiveSheet(null);
   };
 
-  const handleToggleTask = (taskId: string, dateKey: string = TODAY_KEY) => {
-    const res = toggleTaskCompleteInState(state, taskId, dateKey, TODAY_KEY);
+  const handleToggleTask = (task: TaskItem, dateKey: string) => {
+    const res = toggleTaskCompleteInState(state, task.id, dateKey);
     if (res.blockedByQuota) {
+      showToast(tr('limitReachedToast'));
       setActiveSheet('paywall');
       return;
     }
     updateState(() => res.nextState);
-    if (res.completedNow && res.soundToPlay) {
-      const custom = res.nextState.customSounds.find((s) => s.id === res.soundToPlay);
-      if (custom && custom.dataUrl) {
-        playTrimmedAudioRange(custom.dataUrl, custom.startSec, custom.endSec);
-      }
+    if (res.completedNow) {
+      playSoundById(res.soundToPlay || resolveTaskSound(state, task));
       showToast('✓');
     }
   };
 
-  // Filtered Todo Tasks
-  const filteredTasks = state.tasks
-    .filter((task) => {
-      if (state.selectedListId !== 'all' && task.listId !== state.selectedListId) return false;
-      if (
-        state.searchQuery.trim() &&
-        !task.title.toLowerCase().includes(state.searchQuery.trim().toLowerCase())
-      ) {
-        return false;
-      }
-      if (state.todoFilter === 'today') return doesTaskOccurOnDate(task, TODAY_KEY, TODAY_KEY);
-      if (state.todoFilter === 'open') return !isTaskCompletedOnDate(state, task, TODAY_KEY);
-      return true;
-    })
-    .sort((a, b) => {
-      if (!state.prefs.completedToBottom) return 0;
-      const ad = isTaskCompletedOnDate(state, a, TODAY_KEY);
-      const bd = isTaskCompletedOnDate(state, b, TODAY_KEY);
-      return ad === bd ? 0 : ad ? 1 : -1;
+  const openBgAdjust = (uri: string, target: 'page' | 'porthole') => {
+    const src = target === 'page' ? state.theme.page : state.focus.portholeTheme;
+    setBgDraft({
+      target,
+      imageData: uri,
+      blur: src.blur,
+      lightMask: src.lightMask,
+      cardOpacity: src.cardOpacity,
+      posX: src.posX,
+      posY: src.posY,
+      scale: src.scale,
     });
-
-  // Render Single Task Card
-  const renderTaskCard = (task: TaskItem, dateKey: string = TODAY_KEY) => {
-    const list = state.lists.find((l) => l.id === task.listId);
-    const isDone = isTaskCompletedOnDate(state, task, dateKey);
-    const repLabel = formatRepeatTag(task, state.lang);
-    return (
-      <TouchableOpacity
-        key={`${task.id}-${dateKey}`}
-        style={[styles.taskCard, { backgroundColor: cardBgColor }, isDone && { opacity: 0.6 }]}
-        onPress={() => openTaskEditor(task.id)}
-        activeOpacity={0.85}
-      >
-        <TouchableOpacity
-          style={[styles.checkbox, isDone && styles.checkboxDone]}
-          onPress={() => handleToggleTask(task.id, dateKey)}
-        >
-          {isDone && <Text style={styles.checkboxMark}>✓</Text>}
-        </TouchableOpacity>
-        <View style={{ flexShrink: 1 }}>
-          <Text style={[styles.taskTitle, isDone && styles.taskTitleDone]}>{task.title}</Text>
-          <View style={styles.taskMetaRow}>
-            {list && (
-              <View style={styles.metaItem}>
-                <View style={[styles.colorDot, { backgroundColor: list.color }]} />
-                <Text style={styles.metaText}>{list.name}</Text>
-              </View>
-            )}
-            {task.dueDate && (
-              <Text style={styles.metaText}>
-                {formatLocaleDate(dateKey, TODAY_KEY, YESTERDAY_KEY, state.lang)}
-                {task.dueTime ? ` ${task.dueTime}` : ''}
-              </Text>
-            )}
-            {repLabel ? <Text style={styles.metaText}>↻ {repLabel}</Text> : null}
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
+    setActiveSheet('bgAdjust');
   };
 
-  // Background Layer Computation (Soft-Locked when !proActive)
+  // Filtered Todo list
+  const visibleTodoTasks = useMemo(() => {
+    const q = state.searchQuery.trim().toLowerCase();
+    const filtered = state.tasks.filter((tk) => {
+      if (state.selectedListId !== 'all' && tk.listId !== state.selectedListId) return false;
+      if (q && !tk.title.toLowerCase().includes(q) && !tk.desc.toLowerCase().includes(q)) return false;
+      if (state.todoFilter === 'today') return doesTaskOccurOnDate(tk, TODAY_KEY);
+      return !isTaskCompletedOnDate(state, tk, TODAY_KEY);
+    });
+    if (state.prefs.completedToBottom) {
+      return [...filtered].sort((a, b) => {
+        const da = isTaskCompletedOnDate(state, a, TODAY_KEY) ? 1 : 0;
+        const db = isTaskCompletedOnDate(state, b, TODAY_KEY) ? 1 : 0;
+        return da - db;
+      });
+    }
+    return filtered;
+  }, [state]);
+
+  // Calendar grid
+  const calendarMeta = useMemo(() => {
+    const now = new Date();
+    const target = new Date(now.getFullYear(), now.getMonth() + state.calendarMonthOffset, 1);
+    const year = target.getFullYear();
+    const month = target.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstWeekday = (target.getDay() + 6) % 7;
+    const cells: Array<{ day: number | null; dateKey: string | null }> = [];
+    for (let i = 0; i < firstWeekday; i++) cells.push({ day: null, dateKey: null });
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({
+        day: d,
+        dateKey: `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+      });
+    }
+    return { year, month: month + 1, cells };
+  }, [state.calendarMonthOffset]);
+
+  const calendarStreak = useMemo(() => computeCalendarStreak(state, TODAY_KEY), [state]);
+  const selectedDayTasks = useMemo(
+    () => state.tasks.filter((tk) => doesTaskOccurOnDate(tk, state.selectedCalDate)),
+    [state.tasks, state.selectedCalDate],
+  );
+
+  // Focus display clock
+  const focusDisplayClock = useMemo(() => {
+    const sec =
+      state.focus.mode === 'countup'
+        ? focusElapsedSec
+        : Math.max(0, getFocusTotalSeconds(state.focus) - focusElapsedSec);
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  }, [state.focus, focusElapsedSec]);
+
+  // Background & card opacity
   const pg = state.theme.page;
   const pageTransform = computeImageTransform(pg);
+  const cardAlpha = Math.max(0.3, Math.min(1, (pg.cardOpacity || 80) / 100));
+  const cardBgColor = `rgba(255,255,255,${cardAlpha})`;
   const pageBgSolid =
     pg.mode === 'solid' ? `rgb(${pg.solid.r}, ${pg.solid.g}, ${pg.solid.b})` : '#F8F8F8';
 
-  return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: pageBgSolid }]}>
-      <StatusBar barStyle="dark-content" />
+  const portholeBg = state.focus.portholeTheme;
+  const portholeTf = computeImageTransform(portholeBg);
 
-      {/* Global Background Layer across ALL 4 Tabs */}
+  const currentLangLabel =
+    state.lang === 'system'
+      ? tr('langSystem')
+      : LANGUAGE_OPTIONS.find((o) => o.code === state.lang)?.label || tr('langSystem');
+
+  const displayNickname =
+    !state.nickname || state.nickname === '陪伴旅人' ? tr('defaultNickname') : state.nickname;
+
+  const sheetCommon: SheetCommonProps = {
+    state,
+    proActive,
+    todayKey: TODAY_KEY,
+    tr,
+    updateState,
+    setActiveSheet,
+    showToast,
+    openWheelModal: (target, title, initial) => {
+      setActiveSheet(null);
+      setTimeout(() => setWheelModal({ visible: true, target, title, initial }), 220);
+    },
+    openCenterModal: (type) => setCenterModal(type),
+    playSoundById,
+  };
+
+  const renderSheetBody = () => {
+    if (!activeSheet) return null;
+    switch (activeSheet) {
+      case 'taskEditor':
+        return (
+          <TaskEditorSheet
+            {...sheetCommon}
+            draft={taskDraft}
+            setDraft={setTaskDraft}
+            onSaveTask={handleSaveTask}
+            onDeleteTask={(id) => {
+              updateState((p) => ({ ...p, tasks: p.tasks.filter((tk) => tk.id !== id) }));
+              setActiveSheet(null);
+            }}
+            onOpenSoundManager={() => {
+              setReturnToTaskEditorAfterTrim(true);
+              setActiveSheet('soundMgr');
+            }}
+          />
+        );
+      case 'listSelector':
+        return <ListSelectorSheet {...sheetCommon} />;
+      case 'todoMore':
+        return <TodoMoreSheet {...sheetCommon} />;
+      case 'batchImport':
+        return <BatchImportSheet {...sheetCommon} />;
+      case 'habitPresets':
+        return <HabitPresetsSheet {...sheetCommon} />;
+      case 'heartColor':
+        return <HeartColorSheet {...sheetCommon} />;
+      case 'focusSettings':
+        return <FocusSettingsSheet {...sheetCommon} />;
+      case 'focusTags':
+        return <FocusTagsSheet {...sheetCommon} />;
+      case 'focusMusic':
+        return <FocusMusicSheet {...sheetCommon} />;
+      case 'themeBg':
+        return <ThemeBgSheet {...sheetCommon} onSelectImageForAdjust={openBgAdjust} />;
+      case 'bgAdjust':
+        return <BgAdjustSheet {...sheetCommon} draft={bgDraft} setDraft={setBgDraft} />;
+      case 'soundMgr':
+        return (
+          <SoundMgrSheet
+            {...sheetCommon}
+            onPickedForTrim={(meta) => {
+              setTrimDraft({
+                uri: meta.uri,
+                fileName: meta.fileName,
+                totalDur: Math.max(1, meta.durationSec),
+                sizeLabel: meta.sizeLabel,
+                sourceType: meta.sourceType,
+                startSec: 0,
+                endSec: Math.min(15, Math.max(1, meta.durationSec)),
+                name: meta.fileName.replace(/\.[^/.]+$/, ''),
+              });
+              setActiveSheet('soundTrim');
+            }}
+          />
+        );
+      case 'soundTrim':
+        return (
+          <SoundTrimSheet
+            {...sheetCommon}
+            draft={trimDraft}
+            setDraft={setTrimDraft}
+            onSaveSound={(useNow) => {
+              const newId = 'cs-' + Date.now();
+              const item = {
+                id: newId,
+                name: trimDraft.name.trim() || trimDraft.fileName || 'Custom',
+                startSec: trimDraft.startSec,
+                endSec: trimDraft.endSec,
+                durationSec: trimDraft.totalDur,
+                sizeLabel: trimDraft.sizeLabel,
+                sourceType: trimDraft.sourceType,
+                dataUrl: trimDraft.uri,
+              };
+              updateState((p) => ({ ...p, customSounds: [item, ...p.customSounds] }));
+              showToast(tr('soundSavedToast'));
+              if (useNow && returnToTaskEditorAfterTrim) {
+                setTaskDraft((p) => ({ ...p, sound: newId }));
+                setReturnToTaskEditorAfterTrim(false);
+                setActiveSheet('taskEditor');
+              } else {
+                setActiveSheet('soundMgr');
+              }
+            }}
+          />
+        );
+      case 'widgets':
+        return <WidgetsSheet {...sheetCommon} />;
+      case 'dailyReminder':
+        return <DailyReminderSheet {...sheetCommon} />;
+      case 'language':
+        return <LanguageSheet {...sheetCommon} />;
+      case 'localBackup':
+        return <LocalBackupSheet {...sheetCommon} />;
+      case 'feedback':
+        return <FeedbackSheet {...sheetCommon} />;
+      case 'about':
+        return <AboutSheet {...sheetCommon} />;
+      case 'changelog':
+        return <TextDocSheet content={tr('changelogContent')} />;
+      case 'userAgreement':
+        return <TextDocSheet content={tr('userAgreementContent')} />;
+      case 'privacyPolicy':
+        return <TextDocSheet content={tr('privacyPolicyContent')} />;
+      case 'nickname':
+        return <NicknameSheet {...sheetCommon} />;
+      case 'auth':
+        return <AuthSheet {...sheetCommon} />;
+      case 'paywall':
+        return <PaywallSheet {...sheetCommon} />;
+      default: {
+        const _exhaustive: never = activeSheet;
+        return _exhaustive;
+      }
+    }
+  };
+
+  const renderTaskCard = (tk: TaskItem, dateKey: string) => {
+    const done = isTaskCompletedOnDate(state, tk, dateKey);
+    const listObj = state.lists.find((l) => l.id === tk.listId);
+    const dateText = formatLocaleDate(dateKey, TODAY_KEY, YESTERDAY_KEY, state.lang);
+    const repeatText =
+      tk.repeat === 'daily'
+        ? tr('daily')
+        : tk.repeat === 'weekdays'
+        ? tr('weekdaysOnly')
+        : tk.repeat === 'weekends'
+        ? tr('weekendsOnly')
+        : tk.repeat === 'custom'
+        ? tr('customRepeat')
+        : '';
+
+    return (
+      <View key={`${tk.id}-${dateKey}`} style={[styles.taskCard, { backgroundColor: cardBgColor }]}>
+        <TouchableOpacity
+          style={[styles.checkbox, done && styles.checkboxDone]}
+          onPress={() => handleToggleTask(tk, dateKey)}
+          hitSlop={8}
+        >
+          {done && <CheckIcon size={12} color="#FFFFFF" />}
+        </TouchableOpacity>
+
+        <TouchableOpacity style={{ flexShrink: 1 }} onPress={() => openTaskEditor(tk)}>
+          <Text style={[styles.taskTitle, done && styles.taskTitleDone]} numberOfLines={2}>
+            {tk.title}
+          </Text>
+          <View style={styles.taskMetaRow}>
+            {listObj && (
+              <View style={styles.metaChip}>
+                <View style={[styles.metaDot, { backgroundColor: listObj.color }]} />
+                <Text style={styles.metaText}>{listObj.name}</Text>
+              </View>
+            )}
+            <Text style={styles.metaText}>
+              {dateText}
+              {tk.dueTime ? ` ${tk.dueTime}` : ''}
+              {repeatText ? ` ↻ ${repeatText}` : ''}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  return (
+    <View style={[styles.screen, { backgroundColor: pageBgSolid, paddingTop: insets.top }]}>
+      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+
+      {/* Global Background Layer across all 4 tabs */}
       {pg.mode === 'image' && pg.imageData && proActive && (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
@@ -450,22 +685,18 @@ export default function App() {
         </View>
       )}
 
-      {/* Main Content Scroll Area */}
       <ScrollView
         style={styles.mainScroll}
-        contentContainerStyle={styles.mainContent}
+        contentContainerStyle={[styles.mainContent, { paddingBottom: insets.bottom + 140 }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* ==================== TAB 1: TODO PAGE ==================== */}
+        {/* ==================== TAB 1: TODO ==================== */}
         {state.tab === 'todo' && (
           <View>
             <View style={styles.todoTopbar}>
               <View style={styles.todoLeft}>
-                <TouchableOpacity
-                  style={styles.iconBtn}
-                  onPress={() => setActiveSheet('heartColor')}
-                >
+                <TouchableOpacity style={styles.iconBtn} onPress={() => setActiveSheet('heartColor')}>
                   <HeartIcon heart={state.theme.heart} size={22} />
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -477,7 +708,7 @@ export default function App() {
                       ? tr('allLists')
                       : state.lists.find((l) => l.id === state.selectedListId)?.name || tr('allLists')}
                   </Text>
-                  <Text style={{ fontSize: 12 }}>▾</Text>
+                  <ChevronDownIcon size={14} color="#5F5E5A" />
                 </TouchableOpacity>
               </View>
 
@@ -486,13 +717,13 @@ export default function App() {
                   style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 10 }]}
                   onPress={() => updateState((p) => ({ ...p, showSearch: !p.showSearch }))}
                 >
-                  <Text style={{ fontSize: 14 }}>🔍</Text>
+                  <SearchIcon size={17} color="#1A1A1A" />
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 10 }]}
                   onPress={() => setActiveSheet('todoMore')}
                 >
-                  <Text style={{ fontSize: 14, fontWeight: '700' }}>•••</Text>
+                  <MoreIcon size={17} color="#1A1A1A" />
                 </TouchableOpacity>
               </View>
             </View>
@@ -502,14 +733,16 @@ export default function App() {
                 <TextInput
                   style={styles.searchInput}
                   placeholder={tr('searchPlaceholder')}
+                  placeholderTextColor="#9CA3AF"
                   value={state.searchQuery}
                   onChangeText={(val) => updateState((p) => ({ ...p, searchQuery: val }))}
                   autoFocus
                 />
                 <TouchableOpacity
                   onPress={() => updateState((p) => ({ ...p, searchQuery: '', showSearch: false }))}
+                  hitSlop={8}
                 >
-                  <Text style={{ color: '#818B82', paddingHorizontal: 6 }}>✕</Text>
+                  <CloseIcon size={15} color="#818B82" />
                 </TouchableOpacity>
               </View>
             )}
@@ -532,408 +765,321 @@ export default function App() {
             </View>
 
             <View style={{ gap: 10 }}>
-              {filteredTasks.length === 0 ? (
-                <View style={[styles.taskCard, { backgroundColor: cardBgColor }]}>
-                  <Text style={{ color: '#818B82', fontSize: 13 }}>{tr('noTasks')}</Text>
+              {visibleTodoTasks.length === 0 ? (
+                <View style={[styles.emptyPill, { backgroundColor: cardBgColor }]}>
+                  <Text style={styles.metaText}>{tr('noTasks')}</Text>
                 </View>
               ) : (
-                filteredTasks.map((tk) => renderTaskCard(tk, TODAY_KEY))
+                visibleTodoTasks.map((tk) => renderTaskCard(tk, TODAY_KEY))
               )}
             </View>
           </View>
         )}
 
-        {/* ==================== TAB 2: FOCUS PAGE ==================== */}
+        {/* ==================== TAB 2: FOCUS ==================== */}
         {state.tab === 'focus' && (
-          <View>
-            <View style={styles.focusHeader}>
-              <Text style={styles.pageH1}>{tr('quickFocus')} ▾</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View style={[styles.focusStatPill, { backgroundColor: cardBgColor }]}>
-                  <HeartIcon heart={state.theme.heart} size={13} />
-                  <Text style={styles.focusStatText}>
-                    {tr('todayShort')} <Text style={{ fontWeight: '700' }}>{state.focus.todayFocusMin}</Text>
-                    {tr('minUnit')} · {tr('weekShort')}{' '}
-                    <Text style={{ fontWeight: '700' }}>{state.focus.weekFocusMin}</Text>
+          <View style={{ alignItems: 'center', gap: 16 }}>
+            <View style={[styles.todoTopbar, { width: '100%' }]}>
+              <TouchableOpacity
+                style={styles.todoLeft}
+                onPress={() => setActiveSheet('focusTags')}
+              >
+                <Text style={styles.pageTitle}>{tr('quickFocus')}</Text>
+                <ChevronDownIcon size={16} color="#1A1A1A" />
+              </TouchableOpacity>
+
+              <View style={styles.todoActions}>
+                <View style={[styles.pillCard, { backgroundColor: cardBgColor }]}>
+                  <HeartIcon heart={state.theme.heart} size={14} />
+                  <Text style={{ fontSize: 12, color: '#5F5E5A', fontWeight: '600' }}>
+                    {tr('todayShort')} {state.focus.todayFocusMin}
+                    {tr('minUnit')} · {tr('weekShort')} {state.focus.weekFocusMin}
                     {tr('minUnit')}
                   </Text>
                 </View>
                 <TouchableOpacity
-                  style={[styles.circleIconBtn, { backgroundColor: cardBgColor }]}
+                  style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 10 }]}
                   onPress={() => setActiveSheet('focusSettings')}
                 >
-                  <Text style={{ fontSize: 15 }}>⚙</Text>
+                  <GearIcon size={17} color="#1A1A1A" />
                 </TouchableOpacity>
               </View>
             </View>
 
-            {/* Compact Mode Capsule */}
-            <View style={styles.compactSegmentWrap}>
+            <View style={[styles.modeBar, { backgroundColor: cardBgColor }]}>
               {(['pomodoro', 'countup', 'countdown'] as const).map((m) => {
                 const active = state.focus.mode === m;
+                const label =
+                  m === 'pomodoro' ? tr('pomodoro') : m === 'countup' ? tr('countUp') : tr('countDown');
                 return (
                   <TouchableOpacity
                     key={m}
-                    style={[styles.compactSegmentBtn, active && styles.compactSegmentBtnActive]}
+                    style={[styles.modePill, active && styles.modePillActive]}
                     onPress={() => {
-                      setFocusHasStarted(false);
-                      updateState((p) => ({
-                        ...p,
-                        focus: {
-                          ...p.focus,
-                          running: false,
-                          phase: 'focus',
-                          mode: m,
-                          secondsLeft:
-                            m === 'pomodoro'
-                              ? p.focus.pomodoroMin * 60
-                              : m === 'countdown'
-                              ? p.focus.customCountdownMin * 60
-                              : p.focus.secondsLeft,
-                          elapsedSeconds: 0,
-                        },
-                      }));
+                      setFocusRunning(false);
+                      setFocusElapsedSec(0);
+                      updateState((p) => ({ ...p, focus: { ...p.focus, mode: m, phase: 'focus' } }));
                     }}
                   >
-                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                      {m === 'pomodoro' ? tr('pomodoro') : m === 'countup' ? tr('countUp') : tr('countDown')}
-                    </Text>
+                    <Text style={[styles.modePillText, active && styles.modePillTextActive]}>{label}</Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            <View style={styles.focusStage}>
-              <TouchableOpacity
-                style={styles.tagPill}
-                onPress={() => setActiveSheet('focusTags')}
-              >
-                <Text style={{ fontSize: 12, color: '#5F5E5A' }}>
-                  {state.focus.tag || tr('selectTag')}
-                </Text>
-              </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tagPill, { backgroundColor: cardBgColor }]}
+              onPress={() => setActiveSheet('focusTags')}
+            >
+              <Text style={{ fontSize: 13, color: '#5F5E5A', fontWeight: '500' }}>
+                {state.focus.tag || tr('selectTag')}
+              </Text>
+            </TouchableOpacity>
 
-              {state.focus.mode === 'pomodoro' && state.focus.phase === 'shortBreak' && (
-                <View style={styles.phaseBadge}>
-                  <Text style={styles.phaseBadgeText}>{tr('shortBreakPhase')}</Text>
+            {/* 273px Porthole Timer */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={styles.porthole}
+              onPress={async () => {
+                if (!proActive) {
+                  setActiveSheet('paywall');
+                  return;
+                }
+                const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                if (!perm.granted) return;
+                const res = await ImagePicker.launchImageLibraryAsync({
+                  mediaTypes: ['images'],
+                  quality: 0.85,
+                });
+                if (!res.canceled && res.assets?.[0]?.uri) {
+                  openBgAdjust(res.assets[0].uri, 'porthole');
+                }
+              }}
+            >
+              {portholeBg.imageData && proActive && (
+                <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                  <Image
+                    source={{ uri: portholeBg.imageData }}
+                    style={[
+                      StyleSheet.absoluteFill,
+                      {
+                        transform: [
+                          { scale: portholeTf.effScale },
+                          { translateX: portholeTf.translateX },
+                          { translateY: portholeTf.translateY },
+                        ],
+                      },
+                    ]}
+                    blurRadius={portholeTf.blurPx}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={[
+                      StyleSheet.absoluteFill,
+                      { backgroundColor: `rgba(255,255,255,${portholeTf.maskAlpha})` },
+                    ]}
+                  />
                 </View>
               )}
+              <Text style={styles.clockDigits}>{focusDisplayClock}</Text>
+              {state.focus.mode === 'pomodoro' && state.focus.phase === 'shortBreak' && (
+                <Text style={styles.phaseHint}>{tr('shortBreakPhase')}</Text>
+              )}
+            </TouchableOpacity>
 
-              {/* 273px Porthole Circle with 56px Digits */}
+            {state.focus.mode === 'countdown' && !focusRunning && (
               <TouchableOpacity
-                style={styles.portholeCircle}
-                activeOpacity={0.9}
-                onPress={async () => {
-                  if (!proActive) {
-                    setActiveSheet('paywall');
-                    return;
-                  }
-                  const res = await ImagePicker.launchImageLibraryAsync({
-                    mediaTypes: ['images'],
-                    quality: 0.9,
-                  });
-                  if (!res.canceled && res.assets?.[0]) {
-                    setBgAdjustTarget('porthole');
-                    setBgDraft({
-                      imageData: res.assets[0].uri,
-                      blur: 0,
-                      lightMask: 15,
-                      cardOpacity: state.theme.page.cardOpacity,
-                      posX: 50,
-                      posY: 50,
-                      scale: 1.1,
-                    });
-                    setActiveSheet('bgAdjust');
+                style={styles.filterPillActive}
+                onPress={() =>
+                  setWheelModal({
+                    visible: true,
+                    target: 'countdown',
+                    title: tr('customMinBtn'),
+                    initial: state.focus.customCountdownMin,
+                  })
+                }
+              >
+                <Text style={[styles.filterPillText, styles.filterPillTextActive, { paddingHorizontal: 14, paddingVertical: 6 }]}>
+                  {tr('customMinBtn')}: {state.focus.customCountdownMin} {tr('minUnit')}
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {/* 3 Circular Focus Controls (Pure SVG Icons) */}
+            <View style={styles.focusControls}>
+              <TouchableOpacity
+                style={[styles.ctrlSm, { backgroundColor: cardBgColor }]}
+                onPress={() => setActiveSheet('focusMusic')}
+              >
+                <MusicIcon size={20} color="#1A1A1A" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.ctrlMain}
+                onPress={() => setFocusRunning((r) => !r)}
+              >
+                {focusRunning ? <PauseIcon size={24} color="#FFFFFF" /> : <PlayIcon size={24} color="#FFFFFF" />}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.ctrlSm, { backgroundColor: cardBgColor }]}
+                onPress={() => {
+                  if (focusRunning || focusElapsedSec > 0) {
+                    setCenterModal('exitFocus');
                   }
                 }}
               >
-                {proActive && (state.focus.portholeTheme?.imageData || state.theme.page.imageData) ? (
-                  <Image
-                    source={{
-                      uri: (state.focus.portholeTheme?.imageData || state.theme.page.imageData)!,
-                    }}
-                    style={StyleSheet.absoluteFill}
-                    blurRadius={computeImageTransform(state.focus.portholeTheme).blurPx}
-                    resizeMode="cover"
-                  />
-                ) : null}
-                <Text style={styles.portholeDigits}>
-                  {(() => {
-                    const secs =
-                      state.focus.mode === 'countup'
-                        ? state.focus.elapsedSeconds
-                        : state.focus.secondsLeft;
-                    return `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(
-                      secs % 60
-                    ).padStart(2, '0')}`;
-                  })()}
-                </Text>
+                <StopIcon size={18} color={focusRunning || focusElapsedSec > 0 ? '#1A1A1A' : '#B5B8B2'} />
               </TouchableOpacity>
-
-              {state.focus.mode === 'countdown' && !state.focus.running && (
-                <TouchableOpacity
-                  style={[styles.filterPill, styles.filterPillActive]}
-                  onPress={() =>
-                    setWheelModal({
-                      visible: true,
-                      title: tr('customMinBtn'),
-                      initial: state.focus.customCountdownMin,
-                      target: 'countdown',
-                    })
-                  }
-                >
-                  <Text style={styles.filterPillTextActive}>
-                    {tr('customMinBtn')}: {state.focus.customCountdownMin}
-                    {tr('minUnit')}
-                  </Text>
-                </TouchableOpacity>
-              )}
-
-              {/* Left Music, Center Start/Pause, Right Stop */}
-              <View style={styles.focusControlsRow}>
-                <TouchableOpacity
-                  style={styles.focusCircleSm}
-                  onPress={() => setActiveSheet('focusMusic')}
-                >
-                  <Text style={{ fontSize: 18 }}>🎵</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.playCircleBtn}
-                  onPress={() => {
-                    setFocusHasStarted(true);
-                    updateState((p) => ({
-                      ...p,
-                      focus: { ...p.focus, running: !p.focus.running },
-                    }));
-                  }}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 20 }}>
-                    {state.focus.running ? '⏸' : '▶'}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.focusCircleSm,
-                    !state.focus.running && !focusHasStarted && { opacity: 0.4 },
-                  ]}
-                  onPress={() => {
-                    if (!state.focus.running && !focusHasStarted) return;
-                    setCenterAlert({ visible: true, type: 'exitFocus' });
-                  }}
-                >
-                  <Text style={{ fontSize: 16 }}>⏹</Text>
-                </TouchableOpacity>
-              </View>
             </View>
           </View>
         )}
 
-        {/* ==================== TAB 3: CALENDAR PAGE ==================== */}
-        {state.tab === 'calendar' &&
-          (() => {
-            const now = new Date();
-            const viewDate = new Date(
-              now.getFullYear(),
-              now.getMonth() + state.calendarMonthOffset,
-              1
-            );
-            const year = viewDate.getFullYear();
-            const month = viewDate.getMonth();
-            const firstDay = (viewDate.getDay() + 6) % 7;
-            const daysInMonth = new Date(year, month + 1, 0).getDate();
-            const streak = computeCalendarStreak(state, TODAY_KEY);
-            const weekdays = (t('weekdays', state.lang) as string[]) || [
-              '一',
-              '二',
-              '三',
-              '四',
-              '五',
-              '六',
-              '日',
-            ];
-            const dayTasks = state.tasks.filter((x) =>
-              doesTaskOccurOnDate(x, state.selectedCalDate, TODAY_KEY)
-            );
-
-            return (
-              <View>
-                <View style={styles.focusHeader}>
-                  <Text style={styles.pageH1}>{tr('calendarTitle')}</Text>
-                  <TouchableOpacity
-                    style={[styles.filterPill, styles.filterPillActive]}
-                    onPress={() =>
-                      updateState((p) => ({
-                        ...p,
-                        calendarMonthOffset: 0,
-                        selectedCalDate: TODAY_KEY,
-                      }))
-                    }
-                  >
-                    <Text style={styles.filterPillTextActive}>{tr('backToday')}</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={[styles.streakCard, { backgroundColor: cardBgColor }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <HeartIcon heart={state.theme.heart} size={18} />
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#1A1A1A' }}>
-                      {tr('streakPrefix')} {streak} {tr('daysUnit')}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={[styles.calCard, { backgroundColor: cardBgColor }]}>
-                  <View style={styles.calHeader}>
-                    <TouchableOpacity
-                      onPress={() =>
-                        updateState((p) => ({
-                          ...p,
-                          calendarMonthOffset: p.calendarMonthOffset - 1,
-                        }))
-                      }
-                    >
-                      <Text style={{ fontSize: 18, paddingHorizontal: 10 }}>‹</Text>
-                    </TouchableOpacity>
-                    <Text style={{ fontSize: 15, fontWeight: '700' }}>
-                      {year} / {month + 1}
-                    </Text>
-                    <TouchableOpacity
-                      onPress={() =>
-                        updateState((p) => ({
-                          ...p,
-                          calendarMonthOffset: p.calendarMonthOffset + 1,
-                        }))
-                      }
-                    >
-                      <Text style={{ fontSize: 18, paddingHorizontal: 10 }}>›</Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <View style={styles.calGrid}>
-                    {weekdays.map((w, i) => (
-                      <View key={`w-${i}`} style={styles.calCell}>
-                        <Text style={{ fontSize: 11, color: '#818B82' }}>{w}</Text>
-                      </View>
-                    ))}
-                    {Array.from({ length: firstDay }, (_, i) => (
-                      <View key={`e-${i}`} style={styles.calCell} />
-                    ))}
-                    {Array.from({ length: daysInMonth }, (_, i) => {
-                      const d = i + 1;
-                      const dk = `${year}-${String(month + 1).padStart(2, '0')}-${String(
-                        d
-                      ).padStart(2, '0')}`;
-                      const hasOpen = state.tasks.some(
-                        (x) =>
-                          doesTaskOccurOnDate(x, dk, TODAY_KEY) &&
-                          !isTaskCompletedOnDate(state, x, dk)
-                      );
-                      const allDone = isDayAllCompleted(state, dk, TODAY_KEY);
-                      const isSelected = dk === state.selectedCalDate;
-                      const isToday = dk === TODAY_KEY;
-                      return (
-                        <TouchableOpacity
-                          key={dk}
-                          style={[
-                            styles.calCell,
-                            allDone && styles.calCellDone,
-                            isToday && styles.calCellToday,
-                            isSelected && styles.calCellSelected,
-                          ]}
-                          onPress={() => updateState((p) => ({ ...p, selectedCalDate: dk }))}
-                        >
-                          <Text
-                            style={[
-                              { fontSize: 13, color: '#252C2A' },
-                              isSelected && { color: '#FFFFFF', fontWeight: '700' },
-                            ]}
-                          >
-                            {d}
-                          </Text>
-                          {hasOpen && <View style={styles.calDot} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <Text style={{ fontSize: 13, fontWeight: '700', marginBottom: 8 }}>
-                  {state.selectedCalDate} ({dayTasks.length})
+        {/* ==================== TAB 3: CALENDAR ==================== */}
+        {state.tab === 'calendar' && (
+          <View style={{ gap: 14 }}>
+            <View style={styles.todoTopbar}>
+              <Text style={styles.pageTitle}>{tr('calendarTitle')}</Text>
+              <TouchableOpacity
+                style={styles.todayBtn}
+                onPress={() =>
+                  updateState((p) => ({ ...p, calendarMonthOffset: 0, selectedCalDate: TODAY_KEY }))
+                }
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
+                  {tr('backToday')}
                 </Text>
-                <View style={{ gap: 10 }}>
-                  {dayTasks.length === 0 ? (
-                    <View style={[styles.taskCard, { backgroundColor: cardBgColor }]}>
-                      <Text style={{ color: '#818B82', fontSize: 13 }}>{tr('noTasks')}</Text>
-                    </View>
-                  ) : (
-                    dayTasks.map((tk) => renderTaskCard(tk, state.selectedCalDate))
-                  )}
-                </View>
-              </View>
-            );
-          })()}
+              </TouchableOpacity>
+            </View>
 
-        {/* ==================== TAB 4: SETTINGS PAGE ==================== */}
+            <View style={[styles.streakCard, { backgroundColor: cardBgColor }]}>
+              <HeartIcon heart={state.theme.heart} size={18} />
+              <Text style={{ fontSize: 15, fontWeight: '700', color: '#1A1A1A' }}>
+                {tr('streakPrefix')} {calendarStreak} {tr('daysUnit')}
+              </Text>
+            </View>
+
+            <View style={[styles.calCard, { backgroundColor: cardBgColor }]}>
+              <View style={styles.calHeader}>
+                <TouchableOpacity
+                  hitSlop={10}
+                  onPress={() => updateState((p) => ({ ...p, calendarMonthOffset: p.calendarMonthOffset - 1 }))}
+                >
+                  <Text style={styles.calArrow}>‹</Text>
+                </TouchableOpacity>
+                <Text style={{ fontSize: 15, fontWeight: '700', color: '#1A1A1A' }}>
+                  {calendarMeta.year} / {calendarMeta.month}
+                </Text>
+                <TouchableOpacity
+                  hitSlop={10}
+                  onPress={() => updateState((p) => ({ ...p, calendarMonthOffset: p.calendarMonthOffset + 1 }))}
+                >
+                  <Text style={styles.calArrow}>›</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.calGrid}>
+                {((t('weekdays', state.lang) as string[]) || ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']).map(
+                  (wd, idx) => (
+                    <View key={idx} style={styles.calCell}>
+                      <Text style={{ fontSize: 12, color: '#818B82', fontWeight: '600' }}>{wd}</Text>
+                    </View>
+                  ),
+                )}
+                {calendarMeta.cells.map((cell, idx) => {
+                  if (!cell.day || !cell.dateKey) return <View key={`e-${idx}`} style={styles.calCell} />;
+                  const dk = cell.dateKey;
+                  const selected = state.selectedCalDate === dk;
+                  const isToday = dk === TODAY_KEY;
+                  const allDone = isDayAllCompleted(state, dk);
+                  const hasOpen = state.tasks.some(
+                    (tk) => doesTaskOccurOnDate(tk, dk) && !isTaskCompletedOnDate(state, tk, dk),
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={dk}
+                      style={[
+                        styles.calCell,
+                        allDone && styles.calCellDone,
+                        isToday && !selected && styles.calCellToday,
+                        selected && styles.calCellSelected,
+                      ]}
+                      onPress={() => updateState((p) => ({ ...p, selectedCalDate: dk }))}
+                    >
+                      <Text style={[styles.calDayText, selected && { color: '#FFFFFF', fontWeight: '700' }]}>
+                        {cell.day}
+                      </Text>
+                      {hasOpen && <View style={[styles.calDot, selected && { backgroundColor: '#FFF' }]} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <Text style={{ fontSize: 14, fontWeight: '700', color: '#1A1A1A' }}>
+              {state.selectedCalDate} ({selectedDayTasks.length})
+            </Text>
+            <View style={{ gap: 10 }}>
+              {selectedDayTasks.length === 0 ? (
+                <View style={[styles.emptyPill, { backgroundColor: cardBgColor }]}>
+                  <Text style={styles.metaText}>{tr('noTasks')}</Text>
+                </View>
+              ) : (
+                selectedDayTasks.map((tk) => renderTaskCard(tk, state.selectedCalDate))
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* ==================== TAB 4: SETTINGS ==================== */}
         {state.tab === 'settings' && (
-          <View>
-            <Text style={[styles.pageH1, { marginBottom: 12 }]}>{tr('settingsTitle')}</Text>
+          <View style={{ gap: 14 }}>
+            <View style={styles.todoTopbar}>
+              <Text style={styles.pageTitle}>{tr('settingsTitle')}</Text>
+            </View>
 
             <View style={[styles.settingCard, { backgroundColor: cardBgColor }]}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => {
-                  setNickInput(state.nickname);
-                  setActiveSheet('nickname');
-                }}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('nickname')}>
                 <Text style={styles.settingLabel}>{tr('nickname')}</Text>
-                <Text style={styles.settingVal}>{state.nickname} ›</Text>
+                <View style={styles.settingRight}>
+                  <Text style={styles.settingVal}>{displayNickname}</Text>
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 0 }]}
                 onPress={() => setActiveSheet('auth')}
               >
                 <Text style={styles.settingLabel}>{tr('accountMgmt')}</Text>
-                <Text style={styles.settingVal}>
-                  {state.auth.mode === 'authenticated'
-                    ? state.auth.identifier
-                    : tr('notLoggedIn')}{' '}
-                  ›
-                </Text>
+                <View style={styles.settingRight}>
+                  <Text style={styles.settingVal}>
+                    {state.auth.mode === 'authenticated' && state.auth.identifier
+                      ? state.auth.identifier
+                      : tr('notLoggedIn')}
+                  </Text>
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
             </View>
 
             <View style={[styles.settingCard, { backgroundColor: cardBgColor }]}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('paywall')}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('paywall')}>
                 <Text style={styles.settingLabel}>{tr('entitlements')}</Text>
-                <Text style={styles.settingVal}>
-                  {proActive
-                    ? state.entitlement.tier === 'pro'
-                      ? tr('proMember')
-                      : tr('trialActive')
-                    : state.entitlement.expired
-                    ? '已到期 (已锁定Pro资产)'
-                    : `${tr('guestFree')} ${getOpenTaskCount(state)}/10`}{' '}
-                  ›
-                </Text>
+                <View style={styles.settingRight}>
+                  <Text style={styles.settingVal}>
+                    {proActive
+                      ? state.entitlement.tier === 'trial'
+                        ? tr('trialActive')
+                        : tr('proMember')
+                      : `${tr('guestFree')} ${state.tasks.length}/10`}
+                  </Text>
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => {
-                  setBgTab('solid');
-                  setActiveSheet('themeBg');
-                }}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('themeBg')}>
                 <Text style={styles.settingLabel}>{tr('themeBg')}</Text>
-                <Text style={styles.settingVal}>›</Text>
+                <ChevronRightIcon />
               </TouchableOpacity>
-
               <TouchableOpacity
                 style={styles.settingRow}
                 onPress={() => {
@@ -942,19 +1088,23 @@ export default function App() {
                 }}
               >
                 <Text style={styles.settingLabel}>
-                  {tr('soundMgmt')} {!proActive ? ' [Pro]' : ''}
+                  {tr('soundMgmt')}
+                  {!proActive ? ' [Pro]' : ''}
                 </Text>
-                <Text style={styles.settingVal}>{state.customSounds.length} ›</Text>
+                <View style={styles.settingRight}>
+                  <Text style={styles.settingVal}>{state.customSounds.length}</Text>
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
-
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 0 }]}
                 onPress={() => setActiveSheet('widgets')}
               >
                 <Text style={styles.settingLabel}>
-                  {tr('widgets')} {!proActive ? ' [Pro]' : ''}
+                  {tr('widgets')}
+                  {!proActive ? ' [Pro]' : ''}
                 </Text>
-                <Text style={styles.settingVal}>›</Text>
+                <ChevronRightIcon />
               </TouchableOpacity>
             </View>
 
@@ -963,723 +1113,117 @@ export default function App() {
                 <Text style={styles.settingLabel}>{tr('completedBottom')}</Text>
                 <Switch
                   value={state.prefs.completedToBottom}
+                  trackColor={{ false: '#D8DCD6', true: '#356A5C' }}
                   onValueChange={(v) =>
-                    updateState((p) => ({
-                      ...p,
-                      prefs: { ...p.prefs, completedToBottom: v },
-                    }))
+                    updateState((p) => ({ ...p, prefs: { ...p.prefs, completedToBottom: v } }))
                   }
                 />
               </View>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('dailyReminder')}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('dailyReminder')}>
                 <Text style={styles.settingLabel}>{tr('dailyReminder')}</Text>
-                <Text style={styles.settingVal}>
-                  {state.dailyReminder.enabled ? '✓ ' : ''}›
-                </Text>
+                <View style={styles.settingRight}>
+                  {state.dailyReminder.enabled && <CheckIcon size={14} color="#356A5C" />}
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 0 }]}
                 onPress={() => setActiveSheet('language')}
               >
                 <Text style={styles.settingLabel}>{tr('language')}</Text>
-                <Text style={styles.settingVal}>
-                  {LANGUAGE_OPTIONS.find((o) => o.code === state.lang)?.label || tr('langSystem')} ›
-                </Text>
+                <View style={styles.settingRight}>
+                  <Text style={styles.settingVal}>{currentLangLabel}</Text>
+                  <ChevronRightIcon />
+                </View>
               </TouchableOpacity>
             </View>
 
             <View style={[styles.settingCard, { backgroundColor: cardBgColor }]}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('localBackup')}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('localBackup')}>
                 <Text style={styles.settingLabel}>{tr('localBackup')}</Text>
-                <Text style={styles.settingVal}>›</Text>
+                <ChevronRightIcon />
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('feedback')}
-              >
+              <TouchableOpacity style={styles.settingRow} onPress={() => setActiveSheet('feedback')}>
                 <Text style={styles.settingLabel}>{tr('feedback')}</Text>
-                <Text style={styles.settingVal}>›</Text>
+                <ChevronRightIcon />
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 0 }]}
                 onPress={() => setActiveSheet('about')}
               >
                 <Text style={styles.settingLabel}>{tr('about')}</Text>
-                <Text style={styles.settingVal}>›</Text>
+                <ChevronRightIcon />
               </TouchableOpacity>
             </View>
           </View>
         )}
       </ScrollView>
 
-      {/* Floating + 记一件事 FAB */}
-      {(state.tab === 'todo' || state.tab === 'calendar') && (
-        <TouchableOpacity style={styles.fab} onPress={() => openTaskEditor(null)}>
-          <Text style={styles.fabText}>＋ {tr('addTask')}</Text>
+      {/* Floating + New Task FAB (hidden when keyboard is open) */}
+      {!keyboardVisible && (state.tab === 'todo' || state.tab === 'calendar') && (
+        <TouchableOpacity
+          style={[styles.fab, { bottom: Math.max(82, insets.bottom + 76) }]}
+          onPress={() => openTaskEditor(undefined, state.tab === 'calendar' ? state.selectedCalDate : TODAY_KEY)}
+        >
+          <Text style={styles.fabText}>+ {tr('addTask')}</Text>
         </TouchableOpacity>
       )}
 
-      {/* Sliding Capsule TabBar */}
-      <View style={styles.tabbarWrap}>
-        <View style={styles.tabbar}>
-          <Animated.View
-            style={[
-              styles.tabbarSlider,
-              {
-                transform: [
-                  {
-                    translateX: tabAnim.interpolate({
-                      inputRange: [0, 1, 2, 3],
-                      outputRange: [0, (SCREEN_WIDTH - 46) / 4, ((SCREEN_WIDTH - 46) / 4) * 2, ((SCREEN_WIDTH - 46) / 4) * 3],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          />
-          {TAB_ORDER.map((tb) => {
-            const active = state.tab === tb;
-            const lbl =
-              tb === 'todo'
-                ? tr('tabTodo')
-                : tb === 'focus'
-                ? tr('tabFocus')
-                : tb === 'calendar'
-                ? tr('tabCalendar')
-                : tr('tabSettings');
-            return (
-              <TouchableOpacity
-                key={tb}
-                style={styles.tabItem}
-                onPress={() => updateState((p) => ({ ...p, tab: tb }))}
-              >
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{lbl}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-
-      {/* ==================== UNIFIED SPRING BOTTOM SHEETS ==================== */}
-      <SpringBottomSheet
-        visible={activeSheet !== null}
-        title={
-          activeSheet === 'taskEditor'
-            ? editingTaskId
-              ? tr('editTaskTitle')
-              : tr('newTaskTitle')
-            : activeSheet === 'listSelector'
-            ? tr('belongingList')
-            : activeSheet === 'language'
-            ? tr('language')
-            : activeSheet === 'themeBg' || activeSheet === 'bgAdjust'
-            ? tr('themeBg')
-            : activeSheet === 'soundMgr'
-            ? tr('soundMgmt')
-            : activeSheet === 'soundTrim'
-            ? '制作提示音'
-            : activeSheet === 'focusSettings'
-            ? tr('focusSettings')
-            : activeSheet === 'dailyReminder'
-            ? tr('dailyReminder')
-            : activeSheet === 'localBackup'
-            ? tr('localBackup')
-            : activeSheet === 'feedback'
-            ? tr('feedback')
-            : activeSheet === 'about'
-            ? tr('about')
-            : activeSheet === 'paywall'
-            ? tr('upgradePro')
-            : activeSheet === 'widgets'
-            ? tr('widgets')
-            : '设置'
-        }
-        onClose={() => setActiveSheet(null)}
-      >
-        {/* 1. Task Editor Sheet */}
-        {activeSheet === 'taskEditor' && (
-          <View style={{ gap: 12 }}>
-            <TextInput
-              style={styles.titleInput}
-              placeholder={tr('taskTitlePh')}
-              value={edTitle}
-              onChangeText={setEdTitle}
+      {/* Bottom Floating Capsule TabBar (hidden when keyboard is open) */}
+      {!keyboardVisible && (
+        <View style={[styles.tabbarWrap, { bottom: Math.max(16, insets.bottom + 8) }]}>
+          <View style={styles.tabbar}>
+            <Animated.View
+              style={[
+                styles.tabbarSlider,
+                {
+                  transform: [
+                    {
+                      translateX: tabAnim.interpolate({
+                        inputRange: [0, 1, 2, 3],
+                        outputRange: [
+                          0,
+                          (SCREEN_WIDTH - 46) / 4,
+                          ((SCREEN_WIDTH - 46) / 4) * 2,
+                          ((SCREEN_WIDTH - 46) / 4) * 3,
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              ]}
             />
-            <TextInput
-              style={styles.descInput}
-              placeholder={tr('notesPh')}
-              value={edDesc}
-              onChangeText={setEdDesc}
-              multiline
-            />
-
-            <Text style={styles.fieldLabel}>{tr('belongingList')}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {state.lists.map((l) => (
-                <TouchableOpacity
-                  key={l.id}
-                  style={[styles.filterPill, edListId === l.id && styles.filterPillActive]}
-                  onPress={() => setEdListId(l.id)}
-                >
-                  <Text
-                    style={[
-                      styles.filterPillText,
-                      edListId === l.id && styles.filterPillTextActive,
-                    ]}
-                  >
-                    {l.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>{tr('date')}</Text>
-                <TextInput style={styles.fieldInput} value={edDate} onChangeText={setEdDate} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>{tr('timeOpt')}</Text>
-                <TextInput
-                  style={styles.fieldInput}
-                  placeholder="--:--"
-                  value={edTime}
-                  onChangeText={setEdTime}
-                />
-              </View>
-            </View>
-
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={styles.fieldLabel}>{tr('sound')}</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setReturnToTaskEditorAfterTrim(true);
-                  setActiveSheet('soundMgr');
-                }}
-              >
-                <Text style={{ fontSize: 12, color: '#5F5E5A' }}>{tr('manageSounds')}</Text>
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.fieldLabel}>{tr('repeat')}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {(['none', 'daily', 'weekdays', 'weekends', 'custom'] as const).map((rm) => (
-                <TouchableOpacity
-                  key={rm}
-                  style={[styles.filterPill, edRepeat === rm && styles.filterPillActive]}
-                  onPress={() => setEdRepeat(rm)}
-                >
-                  <Text
-                    style={[styles.filterPillText, edRepeat === rm && styles.filterPillTextActive]}
-                  >
-                    {rm === 'none'
-                      ? tr('noRepeat')
-                      : rm === 'daily'
-                      ? tr('daily')
-                      : rm === 'weekdays'
-                      ? tr('weekdaysOnly')
-                      : rm === 'weekends'
-                      ? tr('weekendsOnly')
-                      : tr('customRepeat')}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            {edRepeat === 'custom' && (
-              <View style={{ backgroundColor: '#FFFFFF', padding: 12, borderRadius: 14, gap: 10 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {(['weekly', 'monthly'] as const).map((ct) => (
-                    <TouchableOpacity
-                      key={ct}
-                      style={[
-                        styles.filterPill,
-                        edRepeatCustom.type === ct && styles.filterPillActive,
-                      ]}
-                      onPress={() => setEdRepeatCustom((p) => ({ ...p, type: ct }))}
-                    >
-                      <Text
-                        style={[
-                          styles.filterPillText,
-                          edRepeatCustom.type === ct && styles.filterPillTextActive,
-                        ]}
-                      >
-                        {ct === 'weekly' ? tr('byWeek') : tr('byMonth')}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-                {edRepeatCustom.type === 'weekly' ? (
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                    {((t('weekdays', state.lang) as string[]) || ['一','二','三','四','五','六','日']).map((wd, idx) => {
-                      const on = (edRepeatCustom.weekdays || []).includes(idx);
-                      return (
-                        <TouchableOpacity
-                          key={idx}
-                          style={[styles.dayCircle, on && styles.dayCircleActive]}
-                          onPress={() =>
-                            setEdRepeatCustom((p) => {
-                              const cur = p.weekdays || [];
-                              const next = cur.includes(idx)
-                                ? cur.filter((x) => x !== idx)
-                                : [...cur, idx];
-                              return { ...p, weekdays: next.length ? next : [0] };
-                            })
-                          }
-                        >
-                          <Text style={{ color: on ? '#FFF' : '#1A1A1A', fontSize: 12 }}>{wd}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                ) : (
-                  <TextInput
-                    style={styles.fieldInput}
-                    keyboardType="number-pad"
-                    value={String(edRepeatCustom.monthDay || 1)}
-                    onChangeText={(v) =>
-                      setEdRepeatCustom((p) => ({
-                        ...p,
-                        monthDay: Math.max(1, Math.min(31, parseInt(v, 10) || 1)),
-                      }))
-                    }
-                  />
-                )}
-              </View>
-            )}
-
-            <TouchableOpacity style={styles.primaryBtn} onPress={saveTaskFromEditor}>
-              <Text style={styles.primaryBtnText}>{tr('saveTaskBtn')}</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* 2. Language Sheet (8 Languages, White Card, 52px row, ✓ on LEFT only) */}
-        {activeSheet === 'language' && (
-          <View style={styles.whiteCard16}>
-            {LANGUAGE_OPTIONS.map((opt, idx) => {
-              const selected = state.lang === opt.code;
+            {TAB_ORDER.map((tb) => {
+              const active = state.tab === tb;
+              const lbl =
+                tb === 'todo'
+                  ? tr('tabTodo')
+                  : tb === 'focus'
+                  ? tr('tabFocus')
+                  : tb === 'calendar'
+                  ? tr('tabCalendar')
+                  : tr('tabSettings');
               return (
                 <TouchableOpacity
-                  key={opt.code}
-                  style={[
-                    styles.langRow52,
-                    idx === LANGUAGE_OPTIONS.length - 1 && { borderBottomWidth: 0 },
-                  ]}
-                  onPress={() => {
-                    updateState((p) => ({ ...p, lang: opt.code }));
-                    setActiveSheet(null);
-                  }}
+                  key={tb}
+                  style={styles.tabItem}
+                  onPress={() => updateState((p) => ({ ...p, tab: tb }))}
                 >
-                  <Text style={styles.langCheckLeft}>{selected ? '✓' : ''}</Text>
-                  <Text style={styles.langLabelText}>{opt.label}</Text>
+                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{lbl}</Text>
                 </TouchableOpacity>
               );
             })}
           </View>
-        )}
+        </View>
+      )}
 
-        {/* 3. Paywall & Offline Soft-Lock Sheet */}
-        {activeSheet === 'paywall' &&
-          (() => {
-            const prices = STORE_PRICES[state.regionMode];
-            const savedBgCount =
-              (state.theme.page.gallery || []).length +
-              (state.focus.portholeTheme?.imageData ? 1 : 0);
-            const savedSoundCount = state.customSounds.length;
-            return (
-              <View style={{ gap: 12 }}>
-                {!proActive && (state.entitlement.expired || state.entitlement.clockTampered) && (
-                  <View style={styles.expiredBanner}>
-                    <Text style={styles.expiredTitle}>
-                      {state.entitlement.clockTampered
-                        ? '⚠️ 检测到系统时间异常回拨，Pro 权限已保护性冻结'
-                        : '🔒 Pro 会员已到期 / 试用已结束'}
-                    </Text>
-                    <Text style={styles.expiredDesc}>
-                      您的本机数据已安全保留（{savedBgCount} 张背景图 · {savedSoundCount} 段自制提示音），当前已自动回退为默认背景与「一声清响」提示音。重新订阅或恢复购买后立即无损恢复。
-                    </Text>
-                  </View>
-                )}
-
-                {proActive && (
-                  <View style={styles.whiteCard16Pad}>
-                    <Text style={{ fontWeight: '700', fontSize: 14 }}>
-                      {state.entitlement.tier === 'trial'
-                        ? '3天免费试用中（试用期不扣费）'
-                        : 'Pro 会员已生效'}
-                    </Text>
-                    {state.entitlement.trialCancelled ? (
-                      <Text style={{ color: '#E24B4A', fontSize: 12, marginTop: 4 }}>
-                        您已退订，试用结束后将无法继续使用 Pro 功能。（不退订会按照年费产生扣费）
-                      </Text>
-                    ) : (
-                      <TouchableOpacity
-                        style={[styles.secondaryBtn, { marginTop: 8 }]}
-                        onPress={() => {
-                          updateState((p) => ({
-                            ...p,
-                            entitlement: { ...p.entitlement, trialCancelled: true },
-                          }));
-                          setCenterAlert({ visible: true, type: 'unsubscribe' });
-                        }}
-                      >
-                        <Text style={{ color: '#E24B4A', fontWeight: '600', fontSize: 13 }}>
-                          退订 / 取消自动续费
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                )}
-
-                <View style={styles.whiteCard16Pad}>
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#1A1A1A' }}>
-                    {tr('paywallPerks')}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: '#818B82', marginTop: 6, lineHeight: 16 }}>
-                    非强制消费。在每个续期日期前至少一天，你可随时在“设置”&gt;“Apple账户”中取消。方案将自动续期，直到取消为止。
-                  </Text>
-                </View>
-
-                {(['annual', 'lifetime', 'monthly'] as const).map((pl) => {
-                  const sel = selectedPlan === pl;
-                  const info = prices[pl];
-                  return (
-                    <TouchableOpacity
-                      key={pl}
-                      style={[styles.planCard, sel && styles.planCardSelected]}
-                      onPress={() => setSelectedPlan(pl)}
-                    >
-                      <View>
-                        <Text style={{ fontSize: 15, fontWeight: '700' }}>
-                          {pl === 'annual'
-                            ? tr('annualPlan')
-                            : pl === 'lifetime'
-                            ? tr('lifetimePlan')
-                            : tr('monthlyPlan')}
-                        </Text>
-                        <Text style={{ fontSize: 12, color: '#818B82' }}>
-                          {pl === 'annual'
-                            ? `${prices.annual.trial}（不扣费）→ ${prices.annual.price}${prices.annual.period}`
-                            : info.period}
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 16, fontWeight: '700' }}>{info.price}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-
-                <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={() => {
-                    updateState((p) => activateProSubscription(p, selectedPlan));
-                    setActiveSheet(null);
-                    showToast('✓ 已开通并解锁全部本地 Pro 资产');
-                  }}
-                >
-                  <Text style={styles.primaryBtnText}>
-                    {selectedPlan === 'annual' ? prices.annual.trial : tr('upgradePro')}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })()}
-
-        {/* 4. Sound Manager & Single-Track Trim Sheet */}
-        {activeSheet === 'soundMgr' && (
-          <View style={{ gap: 12 }}>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TouchableOpacity
-                style={[styles.filterPill, soundTab === 'builtin' && styles.filterPillActive]}
-                onPress={() => setSoundTab('builtin')}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    soundTab === 'builtin' && styles.filterPillTextActive,
-                  ]}
-                >
-                  内置音效
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.filterPill, soundTab === 'my' && styles.filterPillActive]}
-                onPress={() => setSoundTab('my')}
-              >
-                <Text
-                  style={[styles.filterPillText, soundTab === 'my' && styles.filterPillTextActive]}
-                >
-                  我的音频
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.whiteCard16}>
-              {soundTab === 'builtin' ? (
-                BUILTIN_SOUNDS.filter((s) => s.id !== 'inherit' && s.id !== 'silent').map((s) => (
-                  <View key={s.id} style={styles.settingRow}>
-                    <Text style={styles.settingLabel}>{s.name}</Text>
-                    <TouchableOpacity onPress={() => showToast(`♪ ${s.name}`)}>
-                      <Text>▷</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
-              ) : state.customSounds.length === 0 ? (
-                <View style={styles.settingRow}>
-                  <Text style={{ color: '#818B82', fontSize: 13 }}>
-                    暂无自定义音频，可从下方导入或提取
-                  </Text>
-                </View>
-              ) : (
-                state.customSounds.map((cs) => (
-                  <View key={cs.id} style={styles.settingRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.settingLabel}>
-                        {!proActive ? '🔒 ' : '♪ '}
-                        {cs.name}
-                      </Text>
-                      <Text style={{ fontSize: 11, color: proActive ? '#818B82' : '#E24B4A' }}>
-                        {proActive
-                          ? `${cs.durationSec} 秒 · ${cs.sizeLabel || '1.0 MB'}`
-                          : '已到期锁定 · 任务完成回退「一声清响」'}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => {
-                        if (!proActive) {
-                          setActiveSheet('paywall');
-                          return;
-                        }
-                        playTrimmedAudioRange(cs.dataUrl, cs.startSec, cs.endSec);
-                      }}
-                    >
-                      <Text style={{ paddingHorizontal: 8 }}>▷</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
-              )}
-            </View>
-
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                style={[styles.secondaryBtn, { flex: 1 }]}
-                onPress={async () => {
-                  if (!proActive) {
-                    setActiveSheet('paywall');
-                    return;
-                  }
-                  const picked = await pickAudioFileForSound();
-                  if (picked) {
-                    setTrimMeta({
-                      uri: picked.uri,
-                      fileName: picked.fileName,
-                      totalDur: picked.totalDurSec,
-                      sizeLabel: picked.sizeLabel,
-                      sourceType: 'audio',
-                    });
-                    setTrimStart(0);
-                    setTrimEnd(Math.min(30, picked.totalDurSec));
-                    setTrimName(picked.fileName.replace(/\.[^.]+$/, ''));
-                    setActiveSheet('soundTrim');
-                  }
-                }}
-              >
-                <Text style={styles.secondaryBtnText}>↑ 选择音频</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.secondaryBtn, { flex: 1 }]}
-                onPress={async () => {
-                  if (!proActive) {
-                    setActiveSheet('paywall');
-                    return;
-                  }
-                  const picked = await pickVideoForAudioExtraction();
-                  if (picked) {
-                    setTrimMeta({
-                      uri: picked.uri,
-                      fileName: picked.fileName,
-                      totalDur: picked.totalDurSec,
-                      sizeLabel: picked.sizeLabel,
-                      sourceType: 'video',
-                    });
-                    setTrimStart(0);
-                    setTrimEnd(Math.min(30, picked.totalDurSec));
-                    setTrimName(picked.fileName.replace(/\.[^.]+$/, ''));
-                    setActiveSheet('soundTrim');
-                  }
-                }}
-              >
-                <Text style={styles.secondaryBtnText}>♪ 从视频提取</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* 5. Feedback Sheet (小红书 123 / 微信 123) */}
-        {activeSheet === 'feedback' && (
-          <View style={{ gap: 10 }}>
-            <View style={styles.whiteCard16}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => Linking.openURL('https://www.xiaohongshu.com')}
-              >
-                <Text style={styles.settingLabel}>{tr('xhsLabel')}</Text>
-                <Text style={styles.settingVal}>123 ›</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.settingRow, { borderBottomWidth: 0 }]}
-                onPress={async () => {
-                  await Clipboard.setStringAsync('123');
-                  showToast(tr('copiedWechat'));
-                }}
-              >
-                <Text style={styles.settingLabel}>{tr('wechatLabel')}</Text>
-                <Text style={styles.settingVal}>123 ›</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={{ fontSize: 12, color: '#818B82' }}>{tr('feedbackNote')}</Text>
-          </View>
-        )}
-
-        {/* 6. About Sheet (White Heart Icon + 4 Options) */}
-        {activeSheet === 'about' && (
-          <View style={{ gap: 14, alignItems: 'center' }}>
-            <View style={styles.aboutAppIcon}>
-              <HeartIcon heart={state.theme.heart} size={36} />
-            </View>
-            <Text style={{ fontSize: 20, fontWeight: '700', color: '#1A1A1A' }}>demov1</Text>
-            <Text style={{ fontSize: 12, color: '#818B82' }}>VERSION 1.0.0</Text>
-
-            <View style={[styles.whiteCard16, { width: '100%' }]}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setCenterAlert({ visible: true, type: 'checkUpdate' })}
-              >
-                <Text style={styles.settingLabel}>{tr('checkUpdate')}</Text>
-                <Text style={styles.settingVal}>›</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('changelog')}
-              >
-                <Text style={styles.settingLabel}>{tr('changelog')}</Text>
-                <Text style={styles.settingVal}>›</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => setActiveSheet('userAgreement')}
-              >
-                <Text style={styles.settingLabel}>{tr('userAgreement')}</Text>
-                <Text style={styles.settingVal}>›</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.settingRow, { borderBottomWidth: 0 }]}
-                onPress={() => setActiveSheet('privacyPolicy')}
-              >
-                <Text style={styles.settingLabel}>{tr('privacyPolicy')}</Text>
-                <Text style={styles.settingVal}>›</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* 7. Daily Reminder Sheet */}
-        {activeSheet === 'dailyReminder' && (
-          <View style={{ gap: 12 }}>
-            <View style={styles.whiteCard16}>
-              <View style={[styles.settingRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.settingLabel}>{tr('dailyReminder')}</Text>
-                <Switch
-                  value={state.dailyReminder.enabled}
-                  onValueChange={async (v) => {
-                    updateState((p) => ({
-                      ...p,
-                      dailyReminder: { ...p.dailyReminder, enabled: v },
-                    }));
-                    if (v) {
-                      await syncDailyReminderNotifications({
-                        ...state,
-                        dailyReminder: { ...state.dailyReminder, enabled: true },
-                      });
-                      showToast(tr('reminderEnabledToast'));
-                    }
-                  }}
-                />
-              </View>
-            </View>
-            <View style={styles.whiteCard16}>
-              {state.dailyReminder.items.map((it, idx) => (
-                <View key={it.id} style={styles.settingRow}>
-                  <TextInput
-                    style={{ flex: 1, fontSize: 14, color: '#1A1A1A' }}
-                    value={it.text}
-                    onChangeText={(txt) =>
-                      updateState((p) => {
-                        const next = [...p.dailyReminder.items];
-                        next[idx] = { ...next[idx], text: txt };
-                        return { ...p, dailyReminder: { ...p.dailyReminder, items: next } };
-                      })
-                    }
-                  />
-                  <Text style={styles.timePill}>{it.time}</Text>
-                </View>
-              ))}
-              <TouchableOpacity
-                style={[styles.settingRow, { borderBottomWidth: 0 }]}
-                onPress={() =>
-                  updateState((p) => ({
-                    ...p,
-                    dailyReminder: {
-                      ...p.dailyReminder,
-                      items: [
-                        ...p.dailyReminder.items,
-                        { id: 'rem-' + Date.now(), text: tr('reminderDefaultMsg'), time: '20:00' },
-                      ],
-                    },
-                  }))
-                }
-              >
-                <Text style={styles.settingLabel}>{tr('addReminder')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* 8. Local Data & Backup Sheet */}
-        {activeSheet === 'localBackup' && (
-          <View style={{ gap: 12 }}>
-            <View style={styles.whiteCard16}>
-              <TouchableOpacity
-                style={styles.settingRow}
-                onPress={() => {
-                  updateState(() => createDefaultState(TODAY_KEY));
-                  setActiveSheet(null);
-                  showToast('已恢复默认设置');
-                }}
-              >
-                <Text style={styles.settingLabel}>恢复默认设置</Text>
-                <Text style={styles.settingVal}>›</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.settingRow, { borderBottomWidth: 0 }]}
-                onPress={() => {
-                  updateState((p) => ({ ...p, tasks: [], completionEvents: [] }));
-                  setActiveSheet(null);
-                  showToast('已清空预览任务');
-                }}
-              >
-                <Text style={[styles.settingLabel, { color: '#E24B4A' }]}>清空预览任务</Text>
-                <Text style={[styles.settingVal, { color: '#E24B4A' }]}>›</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
+      {/* Unified Spring Bottom Sheet */}
+      <SpringBottomSheet
+        visible={activeSheet !== null}
+        title={activeSheet ? getSheetTitle(activeSheet, taskDraft.editingTaskId, tr) : ''}
+        onClose={() => setActiveSheet(null)}
+      >
+        {renderSheetBody()}
       </SpringBottomSheet>
 
       {/* Wheel Duration Picker Modal (1-200 min, White Card) */}
@@ -1695,32 +1239,12 @@ export default function App() {
           setWheelModal((p) => ({ ...p, visible: false }));
           updateState((p) => {
             if (wheelModal.target === 'pomodoro') {
-              return {
-                ...p,
-                focus: {
-                  ...p.focus,
-                  pomodoroMin: val,
-                  secondsLeft:
-                    p.focus.mode === 'pomodoro' && p.focus.phase === 'focus' && !p.focus.running
-                      ? val * 60
-                      : p.focus.secondsLeft,
-                },
-              };
+              return { ...p, focus: { ...p.focus, pomodoroMin: val } };
             }
             if (wheelModal.target === 'shortBreak') {
               return { ...p, focus: { ...p.focus, shortBreakMin: val } };
             }
-            return {
-              ...p,
-              focus: {
-                ...p.focus,
-                customCountdownMin: val,
-                secondsLeft:
-                  p.focus.mode === 'countdown' && !p.focus.running
-                    ? val * 60
-                    : p.focus.secondsLeft,
-              },
-            };
+            return { ...p, focus: { ...p.focus, customCountdownMin: val } };
           });
         }}
       />
@@ -1728,113 +1252,107 @@ export default function App() {
       {/* Centered Modals: Exit Focus / Timer Ended / Check Update / Unsubscribe */}
       <Modal
         transparent
-        visible={centerAlert.visible}
+        statusBarTranslucent
+        visible={centerModal !== null}
         animationType="fade"
-        onRequestClose={() => setCenterAlert((p) => ({ ...p, visible: false }))}
+        onRequestClose={() => setCenterModal(null)}
       >
         <View style={styles.centerBackdrop}>
           <View style={styles.centerCard}>
             <Text style={styles.centerText}>
-              {centerAlert.type === 'exitFocus'
+              {centerModal === 'exitFocus'
                 ? tr('exitFocusConfirm')
-                : centerAlert.type === 'timerEnded'
+                : centerModal === 'timerEnded'
                 ? tr('timerEnded')
-                : centerAlert.type === 'checkUpdate'
+                : centerModal === 'checkUpdate'
                 ? tr('updatePromptMsg')
-                : '您已退订，试用结束后将无法继续使用 Pro 功能。（不退订会按照年费产生扣费）'}
+                : tr('unsubscribeConfirmMsg')}
             </Text>
-            <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-              {centerAlert.type === 'exitFocus' ? (
-                <>
-                  <TouchableOpacity
-                    style={[styles.secondaryBtn, { flex: 1 }]}
-                    onPress={() => setCenterAlert((p) => ({ ...p, visible: false }))}
-                  >
-                    <Text style={styles.secondaryBtnText}>{tr('abandonBtn')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.primaryBtn, { flex: 1, backgroundColor: '#FCF4B6' }]}
-                    onPress={() => {
-                      setCenterAlert((p) => ({ ...p, visible: false }));
-                      setFocusHasStarted(false);
-                      updateState((p) => ({
-                        ...p,
-                        focus: {
-                          ...p.focus,
-                          running: false,
-                          phase: 'focus',
-                          secondsLeft:
-                            p.focus.mode === 'pomodoro'
-                              ? p.focus.pomodoroMin * 60
-                              : p.focus.customCountdownMin * 60,
-                          elapsedSeconds: 0,
-                        },
-                      }));
-                    }}
-                  >
-                    <Text style={[styles.primaryBtnText, { color: '#1A1A1A' }]}>
-                      {tr('finishedBtn')}
-                    </Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { flex: 1 }]}
-                  onPress={() => setCenterAlert((p) => ({ ...p, visible: false }))}
-                >
-                  <Text style={styles.primaryBtnText}>OK</Text>
+
+            {centerModal === 'exitFocus' ? (
+              <View style={styles.centerBtnRow}>
+                <TouchableOpacity style={styles.centerBtnLight} onPress={() => setCenterModal(null)}>
+                  <Text style={{ color: '#1A1A1A', fontWeight: '600' }}>{tr('abandonBtn')}</Text>
                 </TouchableOpacity>
-              )}
-            </View>
+                <TouchableOpacity
+                  style={styles.centerBtnAccent}
+                  onPress={() => {
+                    const mins = Math.max(1, Math.round(focusElapsedSec / 60));
+                    updateState((p) => ({
+                      ...p,
+                      focus: {
+                        ...p.focus,
+                        todayFocusMin: p.focus.todayFocusMin + mins,
+                        weekFocusMin: p.focus.weekFocusMin + mins,
+                      },
+                    }));
+                    setFocusRunning(false);
+                    setFocusElapsedSec(0);
+                    setCenterModal(null);
+                  }}
+                >
+                  <Text style={{ color: '#1A1A1A', fontWeight: '700' }}>{tr('finishedBtn')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : centerModal === 'checkUpdate' ? (
+              <View style={styles.centerBtnRow}>
+                <TouchableOpacity style={styles.centerBtnLight} onPress={() => setCenterModal(null)}>
+                  <Text style={{ color: '#1A1A1A', fontWeight: '600' }}>{tr('cancel')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.centerBtnDark}
+                  onPress={() => {
+                    setCenterModal(null);
+                    showToast('V1.0.1');
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{tr('goUpdate')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={[styles.centerBtnDark, { width: '100%' }]}
+                onPress={() => setCenterModal(null)}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{tr('okBtn')}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </Modal>
 
-      {/* Toast Overlay */}
+      {/* SafeArea-aware Toast Overlay (never overlaps iPhone Dynamic Island or Android StatusBar) */}
       {toastMsg && (
-        <View style={styles.toast} pointerEvents="none">
+        <View style={[styles.toast, { top: insets.top + 12 }]} pointerEvents="none">
           <Text style={styles.toastText}>{toastMsg}</Text>
         </View>
       )}
-    </SafeAreaView>
+    </View>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppInner />
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-  },
-  mainScroll: {
-    flex: 1,
-  },
-  mainContent: {
-    paddingHorizontal: 23,
-    paddingTop: 12,
-    paddingBottom: 150,
-  },
+  screen: { flex: 1 },
+  mainScroll: { flex: 1 },
+  mainContent: { paddingHorizontal: 23, paddingTop: 10 },
   todoTopbar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 10,
   },
-  todoLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  todoActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  todoLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  todoActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pageTitle: { fontSize: 22, fontWeight: '700', color: '#1A1A1A' },
+  iconBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   pillCard: {
     minHeight: 36,
     paddingHorizontal: 12,
@@ -1844,11 +1362,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  listTriggerText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1A1A1A',
-  },
+  listTriggerText: { fontSize: 16, fontWeight: '700', color: '#1A1A1A' },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1857,33 +1371,17 @@ const styles = StyleSheet.create({
     height: 40,
     marginBottom: 10,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: '#1A1A1A',
-  },
-  filterRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
+  searchInput: { flex: 1, fontSize: 14, color: '#1A1A1A' },
+  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   filterPill: {
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: 'rgba(235,235,235,0.85)',
   },
-  filterPillActive: {
-    backgroundColor: '#333333',
-  },
-  filterPillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#5F5E5A',
-  },
-  filterPillTextActive: {
-    color: '#FFFFFF',
-  },
+  filterPillActive: { backgroundColor: '#333333', borderRadius: 999 },
+  filterPillText: { fontSize: 13, fontWeight: '600', color: '#5F5E5A' },
+  filterPillTextActive: { color: '#FFFFFF' },
   taskCard: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
@@ -1899,433 +1397,155 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.8,
-    borderColor: '#B5B8B2',
+    borderColor: '#C4C8C1',
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 1,
   },
-  checkboxDone: {
-    backgroundColor: '#5F5E5A',
-    borderColor: '#5F5E5A',
-  },
-  checkboxMark: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  taskTitle: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#1A1A1A',
-  },
-  taskTitleDone: {
-    textDecorationLine: 'line-through',
-    color: '#818B82',
-  },
-  taskMetaRow: {
+  checkboxDone: { backgroundColor: '#9CA39E', borderColor: '#9CA39E' },
+  taskTitle: { fontSize: 15, fontWeight: '600', color: '#1A1A1A' },
+  taskTitleDone: { color: '#818B82', textDecorationLine: 'line-through' },
+  taskMetaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 },
+  metaChip: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  metaDot: { width: 7, height: 7, borderRadius: 3.5 },
+  metaText: { fontSize: 12, color: '#818B82' },
+  emptyPill: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8 },
+  modeBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 4,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    borderRadius: 999,
+    padding: 4,
     gap: 4,
   },
-  colorDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  metaText: {
-    fontSize: 11.5,
-    color: '#818B82',
-  },
-  focusHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-  },
-  pageH1: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#1A1A1A',
-  },
-  focusStatPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  focusStatText: {
-    fontSize: 11,
-    color: '#252C2A',
-  },
-  circleIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  compactSegmentWrap: {
-    alignSelf: 'center',
-    flexDirection: 'row',
-    backgroundColor: '#ECECE7',
-    borderRadius: 999,
-    padding: 3,
-    gap: 2,
-    marginBottom: 14,
-  },
-  compactSegmentBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  compactSegmentBtnActive: {
-    backgroundColor: '#FFFFFF',
-  },
-  segmentText: {
-    fontSize: 13,
-    color: '#5F5E5A',
-    fontWeight: '500',
-  },
-  segmentTextActive: {
-    color: '#1A1A1A',
-    fontWeight: '700',
-  },
-  focusStage: {
-    alignItems: 'center',
-    gap: 18,
-    paddingVertical: 12,
-  },
-  tagPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: 'rgba(236,236,231,0.9)',
-  },
-  phaseBadge: {
-    backgroundColor: 'rgba(53,106,92,0.14)',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  phaseBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#356A5C',
-  },
-  portholeCircle: {
+  modePill: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999 },
+  modePillActive: { backgroundColor: '#FFFFFF' },
+  modePillText: { fontSize: 13, color: '#818B82', fontWeight: '600' },
+  modePillTextActive: { color: '#1A1A1A' },
+  tagPill: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 999 },
+  porthole: {
     width: 273,
     height: 273,
     borderRadius: 136.5,
-    borderWidth: 6,
+    backgroundColor: '#DCE8F5',
+    borderWidth: 4,
     borderColor: '#FFFFFF',
-    backgroundColor: '#DBE9F5',
-    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  portholeDigits: {
+  clockDigits: {
     fontSize: 56,
     fontWeight: '700',
     color: '#FFFFFF',
-    textShadowColor: 'rgba(0,0,0,0.4)',
+    textShadowColor: 'rgba(0,0,0,0.18)',
     textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 8,
+    textShadowRadius: 6,
+    fontVariant: ['tabular-nums'],
   },
-  focusControlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 26,
-    marginTop: 8,
-  },
-  focusCircleSm: {
+  phaseHint: { fontSize: 13, color: '#FFFFFF', fontWeight: '600', marginTop: 4 },
+  focusControls: { flexDirection: 'row', alignItems: 'center', gap: 22, marginTop: 6 },
+  ctrlSm: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(255,255,255,0.9)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  playCircleBtn: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+  ctrlMain: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
     backgroundColor: '#1A1A1A',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  todayBtn: {
+    backgroundColor: '#1A1A1A',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
   streakCard: {
-    borderRadius: 16,
-    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 16,
-    marginBottom: 12,
-  },
-  calCard: {
+    paddingVertical: 14,
     borderRadius: 16,
-    padding: 14,
-    marginBottom: 14,
   },
+  calCard: { borderRadius: 18, padding: 14 },
   calHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 10,
   },
-  calGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
+  calArrow: { fontSize: 20, color: '#5F5E5A', paddingHorizontal: 8 },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calCell: {
-    width: '14.28%',
-    height: 38,
-    borderRadius: 10,
+    width: '14.285%',
+    aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 2,
+    borderRadius: 10,
   },
-  calCellDone: {
-    backgroundColor: '#D3E6DF',
-  },
-  calCellToday: {
-    borderWidth: 1.5,
-    borderColor: '#1A1A1A',
-  },
-  calCellSelected: {
-    backgroundColor: '#1A1A1A',
-  },
-  calDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E24B4A',
-    position: 'absolute',
-    bottom: 3,
-  },
-  settingCard: {
-    borderRadius: 16,
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
+  calCellDone: { backgroundColor: '#D3E6DF' },
+  calCellToday: { borderWidth: 1.5, borderColor: '#1A1A1A' },
+  calCellSelected: { backgroundColor: '#1A1A1A' },
+  calDayText: { fontSize: 13, color: '#1A1A1A', fontWeight: '500' },
+  calDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#E24B4A', marginTop: 2 },
+  settingCard: { borderRadius: 18, overflow: 'hidden' },
   settingRow: {
+    minHeight: 50,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#EFEFE9',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
-  settingLabel: {
-    fontSize: 15,
-    color: '#1A1A1A',
-  },
-  settingVal: {
-    fontSize: 13,
-    color: '#818B82',
-  },
+  settingLabel: { fontSize: 15, color: '#1A1A1A', fontWeight: '500' },
+  settingRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  settingVal: { fontSize: 13, color: '#818B82' },
   fab: {
     position: 'absolute',
     right: 23,
-    bottom: 92,
     backgroundColor: '#1A1A1A',
     paddingHorizontal: 18,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 999,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
-  fabText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  tabbarWrap: {
-    position: 'absolute',
-    left: 23,
-    right: 23,
-    bottom: 20,
-  },
+  fabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  tabbarWrap: { position: 'absolute', left: 23, right: 23 },
   tabbar: {
-    height: 58,
+    height: 54,
+    borderRadius: 999,
     backgroundColor: '#FDFDFD',
-    borderRadius: 29,
     flexDirection: 'row',
     alignItems: 'center',
     padding: 4,
-    position: 'relative',
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
   tabbarSlider: {
     position: 'absolute',
     left: 4,
     top: 4,
     bottom: 4,
-    width: '25%',
-    backgroundColor: '#EBEBEB',
-    borderRadius: 25,
-  },
-  tabItem: {
-    flex: 1,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabLabel: {
-    fontSize: 12,
-    color: '#818B82',
-    fontWeight: '500',
-  },
-  tabLabelActive: {
-    color: '#1A1A1A',
-    fontWeight: '700',
-  },
-  titleInput: {
-    fontSize: 20,
-    fontWeight: '600',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E5E0',
-    paddingVertical: 8,
-    color: '#1A1A1A',
-  },
-  descInput: {
-    fontSize: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E5E0',
-    paddingVertical: 6,
-    color: '#252C2A',
-  },
-  fieldLabel: {
-    fontSize: 12,
-    color: '#818B82',
-    marginBottom: 4,
-  },
-  fieldInput: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 40,
-    fontSize: 14,
-    color: '#1A1A1A',
-  },
-  primaryBtn: {
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#1A1A1A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  secondaryBtn: {
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E7DF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryBtnText: {
-    color: '#1A1A1A',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  whiteCard16: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  whiteCard16Pad: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-  },
-  langRow52: {
-    height: 52,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#EFEFE9',
-  },
-  langCheckLeft: {
-    width: 24,
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1A1A1A',
-  },
-  langLabelText: {
-    fontSize: 15,
-    color: '#1A1A1A',
-  },
-  dayCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#F1F2EE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayCircleActive: {
-    backgroundColor: '#1A1A1A',
-  },
-  expiredBanner: {
-    backgroundColor: '#FFF2F0',
-    borderColor: '#FFCCC7',
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 14,
-    gap: 6,
-  },
-  expiredTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#CF1322',
-  },
-  expiredDesc: {
-    fontSize: 12,
-    color: '#5F5E5A',
-    lineHeight: 18,
-  },
-  planCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: '#E2E7DF',
-  },
-  planCardSelected: {
-    borderColor: '#1A1A1A',
-  },
-  aboutAppIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  timePill: {
-    backgroundColor: '#E5E5E0',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    width: (SCREEN_WIDTH - 46 - 8) / 4,
     borderRadius: 999,
-    fontSize: 13,
-    fontWeight: '600',
+    backgroundColor: '#EBEBEB',
   },
+  tabItem: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center' },
+  tabLabel: { fontSize: 13, fontWeight: '600', color: '#818B82' },
+  tabLabelActive: { color: '#1A1A1A', fontWeight: '700' },
   centerBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.45)',
@@ -2342,23 +1562,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
   },
-  centerText: {
-    fontSize: 14,
-    color: '#1A1A1A',
-    textAlign: 'center',
-    lineHeight: 20,
+  centerText: { fontSize: 14, color: '#1A1A1A', textAlign: 'center', lineHeight: 20 },
+  centerBtnRow: { flexDirection: 'row', gap: 10, width: '100%' },
+  centerBtnLight: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: '#F2F3F0',
+    alignItems: 'center',
+  },
+  centerBtnAccent: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: '#FDF1B8',
+    alignItems: 'center',
+  },
+  centerBtnDark: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: '#1A1A1A',
+    alignItems: 'center',
   },
   toast: {
     position: 'absolute',
-    top: 54,
     alignSelf: 'center',
     backgroundColor: 'rgba(26,26,26,0.92)',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 999,
+    maxWidth: '88%',
   },
-  toastText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-  },
+  toastText: { color: '#FFFFFF', fontSize: 12, fontWeight: '500' },
 });
