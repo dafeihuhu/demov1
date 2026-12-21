@@ -65,7 +65,8 @@ for (const fp of uiFiles) {
   const stripped = content
     .replace(/\/\/.*$/gm, '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/state\.nickname === '陪伴旅人'/g, '');
+    .replace(/state\.nickname === '陪伴旅人'/g, '')
+    .replace(/list\.name === '(工作计划|日常陪伴|学习成长)'/g, '');
   const zhMatch = stripped.match(/[\u4e00-\u9fff]+/);
   assert.equal(zhMatch, null, `Hardcoded Chinese "${zhMatch?.[0]}" found in ${path.basename(fp)}`);
 }

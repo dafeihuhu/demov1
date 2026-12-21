@@ -73,7 +73,7 @@ const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/demov1_widget"
     android:resizeMode="horizontal|vertical"
-    android:widgetCategory="home_screen|keyguard" />
+    android:widgetCategory="home_screen" />
 `;
 
 const WIDGET_PROVIDER_KT = `package com.demov1.app
@@ -129,15 +129,24 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     val focusMin = obj.optInt("todayFocusMin", 0)
                     val pomoMin = obj.optInt("pomodoroMin", 25)
                     bgHex = obj.optString("desktopBg", "#FFFFFF")
+                    val lblTodo = obj.optString("labelTodo", "Todo")
+                    val lblFocus = obj.optString("labelFocus", "Focus")
+                    val lblOpen = obj.optString("labelOpen", "Open")
+                    val lblStreak = obj.optString("labelStreak", "Streak")
+                    val lblDays = obj.optString("labelDaysUnit", "d")
+                    val lblToday = obj.optString("labelToday", "Today")
+                    val lblMin = obj.optString("labelMinUnit", "m")
+                    val lblEmpty = obj.optString("labelEmpty", "No tasks")
 
                     if (kind == "focus") {
-                        title = "demov1 · Focus"
-                        subtitle = "Today \${focusMin}m · Streak \${streak}d"
+                        title = "demov1 · \${lblFocus}"
+                        subtitle = "\${lblToday} \${focusMin}\${lblMin} · \${lblStreak} \${streak}\${lblDays}"
                         body = String.format("%02d:00", pomoMin)
                     } else {
                         val openCount = obj.optInt("todayOpenCount", 0)
-                        title = "demov1 · Todo"
-                        subtitle = "\${openCount} open · Streak \${streak}d"
+                        title = "demov1 · \${lblTodo}"
+                        subtitle = "\${lblOpen} \${openCount} · \${lblStreak} \${streak}\${lblDays}"
+                        body = lblEmpty
                         val arr = obj.optJSONArray("topTasks")
                         if (arr != null && arr.length() > 0) {
                             val lines = mutableListOf<String>()
@@ -311,6 +320,14 @@ struct Demov1Snapshot: Decodable {
     let pomodoroMin: Int?
     let desktopKind: String?
     let desktopBg: String?
+    let labelTodo: String?
+    let labelFocus: String?
+    let labelOpen: String?
+    let labelStreak: String?
+    let labelDaysUnit: String?
+    let labelToday: String?
+    let labelMinUnit: String?
+    let labelEmpty: String?
     let topTasks: [Demov1WidgetTask]?
 }
 
@@ -373,11 +390,18 @@ struct Demov1WidgetView: View {
         let kind = snap?.desktopKind ?? "habits"
         let tasks = snap?.topTasks ?? []
 
+        let lblTodo = snap?.labelTodo ?? "Todo"
+        let lblFocus = snap?.labelFocus ?? "Focus"
+        let lblToday = snap?.labelToday ?? "Today"
+        let lblMin = snap?.labelMinUnit ?? "m"
+        let lblDays = snap?.labelDaysUnit ?? "d"
+        let lblEmpty = snap?.labelEmpty ?? "No tasks"
+
         if family == .accessoryRectangular {
             VStack(alignment: .leading, spacing: 2) {
-                Text("demov1 · \\(streak)d")
+                Text("demov1 · \\(streak)\\(lblDays)")
                     .font(.caption.bold())
-                Text("\\(openCount) todo · \\(focusMin)m focus")
+                Text("\\(openCount) \\(lblTodo) · \\(focusMin)\\(lblMin)")
                     .font(.caption2)
             }
         } else {
@@ -385,11 +409,11 @@ struct Demov1WidgetView: View {
                 colorFromHex(bgHex)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text(kind == "focus" ? "demov1 · Focus" : "demov1")
+                        Text(kind == "focus" ? "demov1 · \\(lblFocus)" : "demov1 · \\(lblTodo)")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(fgPrimary)
                         Spacer()
-                        Text("\\(streak)d")
+                        Text("\\(streak)\\(lblDays)")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(fgMuted)
                     }
@@ -399,13 +423,13 @@ struct Demov1WidgetView: View {
                         Text(String(format: "%02d:00", snap?.pomodoroMin ?? 25))
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundColor(fgPrimary)
-                        Text("Today \\(focusMin)m")
+                        Text("\\(lblToday) \\(focusMin)\\(lblMin)")
                             .font(.system(size: 11))
                             .foregroundColor(fgMuted)
                         Spacer()
                     } else {
                         if tasks.isEmpty {
-                            Text("Open demov1 to plan your day")
+                            Text(lblEmpty)
                                 .font(.system(size: 12))
                                 .foregroundColor(fgMuted)
                         } else {

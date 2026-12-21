@@ -12,9 +12,41 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { Audio } from 'expo-av';
 import { AppState, verifyClockAndExpiryIntegrity, isProActive, doesTaskOccurOnDate, isTaskCompletedOnDate, computeCalendarStreak, formatDateKey } from '../core/engine';
+import { t } from '../i18n';
 
 const SECURE_HIGH_WATER_KEY = '@demov1_secure_high_water_ts_v1';
 const WIDGET_SHARED_SNAPSHOT_KEY = '@demov1_widget_shared_snapshot_v1';
+const DAILY_REMINDER_CHANNEL_ID = 'daily-reminder';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+export function normalizeTimeString(raw: string): string {
+  const s = (raw || '').trim();
+  if (!s) return '';
+  if (/^\d{1,2}$/.test(s)) {
+    const h = Math.min(23, Math.max(0, parseInt(s, 10)));
+    return `${String(h).padStart(2, '0')}:00`;
+  }
+  const m = s.match(/^(\d{1,2})[:：.](\d{1,2})$/);
+  if (m) {
+    const h = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+    const mn = Math.min(59, Math.max(0, parseInt(m[2], 10)));
+    return `${String(h).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
+  }
+  if (/^\d{3,4}$/.test(s)) {
+    const padded = s.padStart(4, '0');
+    const h = Math.min(23, Math.max(0, parseInt(padded.slice(0, 2), 10)));
+    const mn = Math.min(59, Math.max(0, parseInt(padded.slice(2, 4), 10)));
+    return `${String(h).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
+  }
+  return '';
+}
 
 // ==================== ① Offline IAP & Anti-Clock-Tampering Bridge ====================
 export async function syncOfflineEntitlementAndClock(state: AppState): Promise<AppState> {
@@ -83,26 +115,49 @@ export function activateProSubscription(state: AppState, plan: 'annual' | 'lifet
 }
 
 // ==================== ② Daily Reminder Local Notification Bridge ====================
-export async function syncDailyReminderNotifications(state: AppState, titlePrefix: string = 'demov1'): Promise<boolean> {
+let reminderSyncQueue: Promise<boolean> = Promise.resolve(false);
+
+async function runDailyReminderSync(state: AppState, titlePrefix: string): Promise<boolean> {
   try {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(DAILY_REMINDER_CHANNEL_ID, {
+        name: String(t('dailyReminder', state.lang)),
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
+        vibrationPattern: [0, 250, 250, 250],
+        enableVibrate: true,
+      });
+    }
+
     await Notifications.cancelAllScheduledNotificationsAsync();
     if (!state.dailyReminder.enabled) return false;
 
     const perm = await Notifications.requestPermissionsAsync();
     if (perm.status !== 'granted') return false;
 
+    const scheduledKeys = new Set<string>();
     for (const item of state.dailyReminder.items) {
-      const [hh, mm] = (item.time || '09:00').split(':').map((n) => parseInt(n, 10) || 0);
+      const normalized = normalizeTimeString(item.time || '09:00') || '09:00';
+      const [hh, mm] = normalized.split(':').map((n) => parseInt(n, 10));
+      if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        continue;
+      }
+      const dedupKey = `${hh}:${mm}:${item.text || ''}`;
+      if (scheduledKeys.has(dedupKey)) continue;
+      scheduledKeys.add(dedupKey);
+
       await Notifications.scheduleNotificationAsync({
         content: {
           title: titlePrefix,
-          body: item.text || '开始规划今天的日程吧～',
+          body: item.text || String(t('reminderDefaultMsg', state.lang)),
           sound: true,
+          ...(Platform.OS === 'android' ? { channelId: DAILY_REMINDER_CHANNEL_ID } : {}),
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
           hour: hh,
           minute: mm,
+          ...(Platform.OS === 'android' ? { channelId: DAILY_REMINDER_CHANNEL_ID } : {}),
         },
       });
     }
@@ -110,6 +165,13 @@ export async function syncDailyReminderNotifications(state: AppState, titlePrefi
   } catch {
     return false;
   }
+}
+
+export function syncDailyReminderNotifications(state: AppState, titlePrefix: string = 'demov1'): Promise<boolean> {
+  reminderSyncQueue = reminderSyncQueue
+    .catch(() => false)
+    .then(() => runDailyReminderSync(state, titlePrefix));
+  return reminderSyncQueue;
 }
 
 // ==================== ③ Album Video-to-Audio & Strict [startSec, endSec] Range Playback Bridge ====================
@@ -228,6 +290,14 @@ export interface WidgetSnapshot {
   desktopKind: 'habits' | 'focus';
   desktopSize: 'small' | 'medium' | 'large';
   desktopBg: string;
+  labelTodo: string;
+  labelFocus: string;
+  labelOpen: string;
+  labelStreak: string;
+  labelDaysUnit: string;
+  labelToday: string;
+  labelMinUnit: string;
+  labelEmpty: string;
   topTasks: Array<{ id: string; title: string; done: boolean }>;
 }
 
@@ -247,10 +317,18 @@ export function buildWidgetSnapshot(state: AppState, todayKey: string = formatDa
     desktopKind: state.widgets.desktopKind,
     desktopSize: state.widgets.desktopSize,
     desktopBg: state.widgets.desktopBg,
-    topTasks: todayTasks.slice(0, 5).map((t) => ({
-      id: t.id,
-      title: t.title,
-      done: isTaskCompletedOnDate(state, t, todayKey),
+    labelTodo: String(t('tabTodo', state.lang)),
+    labelFocus: String(t('tabFocus', state.lang)),
+    labelOpen: String(t('incomplete', state.lang)),
+    labelStreak: String(t('streakPrefix', state.lang)),
+    labelDaysUnit: String(t('daysUnit', state.lang)),
+    labelToday: String(t('todayShort', state.lang)),
+    labelMinUnit: String(t('minUnit', state.lang)),
+    labelEmpty: String(t('noTasks', state.lang)),
+    topTasks: todayTasks.slice(0, 5).map((tk) => ({
+      id: tk.id,
+      title: tk.title,
+      done: isTaskCompletedOnDate(state, tk, todayKey),
     })),
   };
 }

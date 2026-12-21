@@ -219,7 +219,7 @@
   "okBtn": "OK",
   "angleLabel": "グラデーション角度",
   "recentColorsLabel": "最近使った色",
-  "changelogContent": "V1.0.0\n• 4タブ構成のミニマル習慣＆集中タイマー\n• 日別独立の繰り返し完了と連続日数カウント\n• 背景6項目調整と音声トリミングに対応\n• 8言語切替と完全ローカル保存",
+  "changelogContent": "V1.0.0\n• 4タブ構成のミニマル習慣＆集中タイマー\n• 日別独立の繰り返し完了と連続日数カウント\n• 背景6項目調整と音声トリミングに対応\n• 7言語＋システム連動切替と完全ローカル保存",
   "userAgreementContent": "demov1 は完全ローカル優先のアプリです。タスク・画像・音声は端末内のみに保存されます。定期購入は各アプリストアで管理されます。",
   "privacyPolicyContent": "プライバシー保護：demov1 は写真・音声・タスクを外部サーバーへ一切送信しません。",
   "addWidgetToHome": "ホーム画面に追加",
@@ -227,5 +227,8 @@
   "widgetPinUnsupportedToast": "ホーム画面を長押し → ウィジェット → demov1 を選択してください",
   "updateDownloadingToast": "V1.0.1 の更新を準備中…",
   "hueLabel": "色相",
-  "lightnessLabel": "明度"
+  "lightnessLabel": "明度",
+  "listWork": "仕事",
+  "listLife": "日常",
+  "listStudy": "学習"
 }

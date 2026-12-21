@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { canCreateOpenTask, isTaskCompletedOnDate, RepeatMode, RGB } from '../core/engine';
+import { canCreateOpenTask, RepeatMode, RGB } from '../core/engine';
 import { t } from '../i18n';
 
 const rgbToCss = (c: RGB) => `rgb(${c.r}, ${c.g}, ${c.b})`;
@@ -50,7 +50,7 @@ import { CheckIcon, ChevronRightIcon, HelpIcon, PlayIcon } from '../components/I
 import { HeartIcon } from '../components/HeartIcon';
 import { SingleSlider } from '../components/RangeSlider';
 import { sheetStyles as s } from './sheetStyles';
-import { SheetCommonProps, TaskDraft } from './types';
+import { getListDisplayName, SheetCommonProps, TaskDraft } from './types';
 
 const LIST_DOT_COLORS = ['#E24B4A', '#356A5C', '#4A6FA5', '#D97706', '#8B5CF6', '#EC4899'];
 
@@ -135,7 +135,9 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
               style={[s.pill, active && s.pillActive]}
               onPress={() => setDraft((p) => ({ ...p, listId: l.id }))}
             >
-              <Text style={[s.pillText, active && s.pillTextActive]}>{l.name}</Text>
+              <Text style={[s.pillText, active && s.pillTextActive]}>
+                {getListDisplayName(l, tr)}
+              </Text>
             </TouchableOpacity>
           );
         })}
@@ -366,7 +368,9 @@ export const ListSelectorSheet: React.FC<SheetCommonProps> = ({
             >
               <View style={s.rowCenter}>
                 <View style={[s.dot, { backgroundColor: l.color }]} />
-                <Text style={[s.settingLabel, active && { fontWeight: '700' }]}>{l.name}</Text>
+                <Text style={[s.settingLabel, active && { fontWeight: '700' }]}>
+                  {getListDisplayName(l, tr)}
+                </Text>
               </View>
               {active && <CheckIcon size={16} color="#1A1A1A" />}
             </TouchableOpacity>
@@ -424,7 +428,6 @@ export const ListSelectorSheet: React.FC<SheetCommonProps> = ({
 };
 
 export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
-  todayKey,
   tr,
   updateState,
   setActiveSheet,
@@ -444,7 +447,7 @@ export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
       onPress={() => {
         updateState((p) => {
           const keptTasks = p.tasks.filter(
-            (tk) => tk.status !== 'completed' && !isTaskCompletedOnDate(p, tk, todayKey),
+            (tk) => !(tk.status === 'completed' && (!tk.repeat || tk.repeat === 'none')),
           );
           const keptIds = new Set(keptTasks.map((tk) => tk.id));
           return {

@@ -30,6 +30,7 @@ import {
   createDefaultState,
   doesTaskOccurOnDate,
   formatDateKey,
+  formatRepeatTag,
   isDayAllCompleted,
   isProActive,
   isTaskCompletedOnDate,
@@ -64,6 +65,7 @@ import { WheelDurationModal } from './src/components/WheelDurationModal';
 import {
   ActiveSheetType,
   BgDraft,
+  getListDisplayName,
   getSheetTitle,
   SheetCommonProps,
   TaskDraft,
@@ -236,9 +238,12 @@ function AppInner() {
     return () => sub.remove();
   }, []);
 
-  // Sync Daily Reminder local notifications
+  // Sync Daily Reminder local notifications (debounced 400ms to prevent rapid keystroke alarm races)
   useEffect(() => {
-    syncDailyReminderNotifications(state, 'demov1').catch(() => {});
+    const timer = setTimeout(() => {
+      syncDailyReminderNotifications(state, 'demov1').catch(() => {});
+    }, 400);
+    return () => clearTimeout(timer);
   }, [state.dailyReminder]);
 
   // Animate bottom TabBar slider (synced whenever tab, keyboard visibility, or width changes)
@@ -681,16 +686,7 @@ function AppInner() {
     const done = isTaskCompletedOnDate(state, tk, dateKey);
     const listObj = state.lists.find((l) => l.id === tk.listId);
     const dateText = formatLocaleDate(dateKey, TODAY_KEY, YESTERDAY_KEY, state.lang);
-    const repeatText =
-      tk.repeat === 'daily'
-        ? tr('daily')
-        : tk.repeat === 'weekdays'
-        ? tr('weekdaysOnly')
-        : tk.repeat === 'weekends'
-        ? tr('weekendsOnly')
-        : tk.repeat === 'custom'
-        ? tr('customRepeat')
-        : '';
+    const repeatText = formatRepeatTag(tk, state.lang);
 
     return (
       <View key={`${tk.id}-${dateKey}`} style={[styles.taskCard, { backgroundColor: cardBgColor }]}>
@@ -710,7 +706,7 @@ function AppInner() {
             {listObj && (
               <View style={styles.metaChip}>
                 <View style={[styles.metaDot, { backgroundColor: listObj.color }]} />
-                <Text style={styles.metaText}>{listObj.name}</Text>
+                <Text style={styles.metaText}>{getListDisplayName(listObj, tr)}</Text>
               </View>
             )}
             <Text style={styles.metaText}>
@@ -776,7 +772,10 @@ function AppInner() {
                   <Text style={styles.listTriggerText}>
                     {state.selectedListId === 'all'
                       ? tr('allLists')
-                      : state.lists.find((l) => l.id === state.selectedListId)?.name || tr('allLists')}
+                      : (() => {
+                          const found = state.lists.find((l) => l.id === state.selectedListId);
+                          return found ? getListDisplayName(found, tr) : tr('allLists');
+                        })()}
                   </Text>
                   <ChevronDownIcon size={14} color="#5F5E5A" />
                 </TouchableOpacity>
@@ -1336,7 +1335,14 @@ function AppInner() {
       <SpringBottomSheet
         visible={activeSheet !== null}
         title={activeSheet ? getSheetTitle(activeSheet, taskDraft.editingTaskId, tr) : ''}
-        onClose={() => setActiveSheet(null)}
+        onClose={() => {
+          if ((activeSheet === 'soundMgr' || activeSheet === 'soundTrim') && returnToTaskEditorAfterTrim) {
+            setReturnToTaskEditorAfterTrim(false);
+            setActiveSheet('taskEditor');
+            return;
+          }
+          setActiveSheet(null);
+        }}
       >
         {renderSheetBody()}
       </SpringBottomSheet>

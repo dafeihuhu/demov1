@@ -131,3 +131,13 @@ export function getSheetTitle(
 }
 
 export type SoundListGetter = (sounds: CustomSoundItem[]) => Array<{ id: string; label: string; isCustom?: boolean }>;
+
+export function getListDisplayName(
+  list: { id: string; name: string },
+  tr: (key: string) => string,
+): string {
+  if (list.id === 'list-work' && list.name === '工作计划') return tr('listWork');
+  if (list.id === 'list-life' && list.name === '日常陪伴') return tr('listLife');
+  if (list.id === 'list-study' && list.name === '学习成长') return tr('listStudy');
+  return list.name;
+}

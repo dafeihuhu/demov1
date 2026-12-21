@@ -385,8 +385,9 @@ export function resolveTaskSound(state: AppState, task: TaskItem): string {
 // V9/V10/FINAL: Recurring Task Date Matching Engine
 export function doesTaskOccurOnDate(task: TaskItem, dateKey: string, todayKey: string = formatDateKey()): boolean {
   if (!dateKey) return false;
-  if (task.dueDate === dateKey) return true;
-  if (!task.repeat || task.repeat === 'none') return false;
+  if (!task.repeat || task.repeat === 'none') {
+    return task.dueDate === dateKey;
+  }
   const startDate = task.dueDate || todayKey;
   if (dateKey < startDate) return false;
   const [y, m, d] = dateKey.split('-').map(Number);
@@ -530,8 +531,9 @@ export function formatRepeatTag(task: TaskItem, langSetting: LangSetting = 'syst
     if (rc.type === 'monthly') {
       return `${t('monthDayPrefix', langSetting)}${rc.monthDay || 1}${t('monthDaySuffix', langSetting)}`;
     }
-    const wds = t('weekdays', langSetting) as string[];
-    return (rc.weekdays || []).map((i) => wds[i] || '').join(' ');
+    const rawWds = t('weekdays', langSetting);
+    const wds = Array.isArray(rawWds) ? rawWds : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+    return (rc.weekdays || []).map((i) => wds[i] || '').filter(Boolean).join(' ');
   }
   return String(t('repeat', langSetting));
 }

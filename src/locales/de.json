@@ -219,7 +219,7 @@
   "okBtn": "OK",
   "angleLabel": "Verlaufswinkel",
   "recentColorsLabel": "Zuletzt verwendet",
-  "changelogContent": "V1.0.0\n• Minimalistische 4-Tab-App für Aufgaben & Fokus\n• Tagesgenaue Serien & Wiederholungen\n• Hintergrund-Editor & Audio-Trimmer\n• 8 Sprachen & 100 % lokal",
+  "changelogContent": "V1.0.0\n• Minimalistische 4-Tab-App für Aufgaben & Fokus\n• Tagesgenaue Serien & Wiederholungen\n• Hintergrund-Editor & Audio-Trimmer\n• 7 Sprachen + Systemerkennung & 100 % lokal",
   "userAgreementContent": "Willkommen bei demov1. Alle Aufgaben, Fotos und Audiodateien werden ausschließlich lokal auf Ihrem Gerät gespeichert.",
   "privacyPolicyContent": "Datenschutz: demov1 lädt weder Fotos noch Audiodateien oder Aufgaben auf externe Server hoch.",
   "addWidgetToHome": "Zum Startbildschirm hinzufügen",
@@ -227,5 +227,8 @@
   "widgetPinUnsupportedToast": "Startbildschirm gedrückt halten → Widgets → demov1 wählen",
   "updateDownloadingToast": "Update V1.0.1 wird vorbereitet…",
   "hueLabel": "Farbton",
-  "lightnessLabel": "Helligkeit"
+  "lightnessLabel": "Helligkeit",
+  "listWork": "Arbeit",
+  "listLife": "Alltag",
+  "listStudy": "Lernen"
 }

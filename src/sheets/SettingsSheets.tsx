@@ -5,9 +5,9 @@ import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, createDefaultState, STORE_PRICES } from '../core/engine';
-import { activateProSubscription, requestPinAndroidWidget } from '../bridges/nativeModules';
+import { activateProSubscription, normalizeTimeString, requestPinAndroidWidget } from '../bridges/nativeModules';
 import { LANGUAGE_OPTIONS } from '../i18n';
-import { CheckIcon, ChevronRightIcon } from '../components/Icons';
+import { CheckIcon, ChevronRightIcon, TrashIcon } from '../components/Icons';
 import { HeartIcon } from '../components/HeartIcon';
 import { sheetStyles as s } from './sheetStyles';
 import { SheetCommonProps } from './types';
@@ -204,11 +204,13 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
 
 export const WidgetsSheet: React.FC<SheetCommonProps> = ({
   state,
+  proActive,
   tr,
   updateState,
+  setActiveSheet,
   showToast,
 }) => {
-  const surface = state.widgets.lastTab;
+  const surface = Platform.OS === 'android' ? 'desktop' : state.widgets.lastTab;
   const size = state.widgets.desktopSize;
   const kind = state.widgets.desktopKind;
   const bgColor = state.widgets.desktopBg || WIDGET_COLORS[0];
@@ -219,19 +221,21 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
 
   return (
     <View style={s.gap12}>
-      <View style={s.rowCenter}>
-        {(['desktop', 'lock'] as const).map((sf) => (
-          <TouchableOpacity
-            key={sf}
-            style={[s.pill, { flex: 1, alignItems: 'center' }, surface === sf && s.pillActive]}
-            onPress={() => setWidgetField({ lastTab: sf })}
-          >
-            <Text style={[s.pillText, surface === sf && s.pillTextActive]}>
-              {sf === 'desktop' ? tr('desktop') : tr('lockScreen')}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {Platform.OS === 'ios' && (
+        <View style={s.rowCenter}>
+          {(['desktop', 'lock'] as const).map((sf) => (
+            <TouchableOpacity
+              key={sf}
+              style={[s.pill, { flex: 1, alignItems: 'center' }, surface === sf && s.pillActive]}
+              onPress={() => setWidgetField({ lastTab: sf })}
+            >
+              <Text style={[s.pillText, surface === sf && s.pillTextActive]}>
+                {sf === 'desktop' ? tr('desktop') : tr('lockScreen')}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       {surface === 'desktop' ? (
         <View style={s.gap12}>
@@ -333,6 +337,10 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
             <TouchableOpacity
               style={s.primaryBtn}
               onPress={async () => {
+                if (!proActive) {
+                  setActiveSheet('paywall');
+                  return;
+                }
                 const pinned = await requestPinAndroidWidget();
                 showToast(pinned ? tr('widgetPinSentToast') : tr('widgetPinUnsupportedToast'));
               }}
@@ -403,6 +411,7 @@ export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
           <TextInput
             style={localStyles.timeInput}
             value={item.time}
+            placeholder="09:00"
             onChangeText={(tm) =>
               updateState((p) => ({
                 ...p,
@@ -414,7 +423,35 @@ export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
                 },
               }))
             }
+            onBlur={() =>
+              updateState((p) => ({
+                ...p,
+                dailyReminder: {
+                  ...p.dailyReminder,
+                  items: p.dailyReminder.items.map((it) =>
+                    it.id === item.id
+                      ? { ...it, time: normalizeTimeString(it.time) || '09:00' }
+                      : it,
+                  ),
+                },
+              }))
+            }
           />
+          <TouchableOpacity
+            hitSlop={8}
+            style={{ marginLeft: 8 }}
+            onPress={() =>
+              updateState((p) => ({
+                ...p,
+                dailyReminder: {
+                  ...p.dailyReminder,
+                  items: p.dailyReminder.items.filter((it) => it.id !== item.id),
+                },
+              }))
+            }
+          >
+            <TrashIcon size={15} color="#E24B4A" />
+          </TouchableOpacity>
         </View>
       ))}
       <TouchableOpacity
@@ -440,12 +477,14 @@ export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
 
 export const LanguageSheet: React.FC<SheetCommonProps> = ({
   state,
+  tr,
   updateState,
   setActiveSheet,
 }) => (
   <View style={s.whiteCard}>
     {LANGUAGE_OPTIONS.map((opt, idx) => {
       const sel = state.lang === opt.code;
+      const displayLabel = opt.code === 'system' ? tr('langSystem') : opt.label;
       return (
         <TouchableOpacity
           key={opt.code}
@@ -459,7 +498,7 @@ export const LanguageSheet: React.FC<SheetCommonProps> = ({
             <View style={{ width: 20, alignItems: 'center' }}>
               {sel && <CheckIcon size={15} color="#1A1A1A" />}
             </View>
-            <Text style={[s.settingLabel, sel && { fontWeight: '700' }]}>{opt.label}</Text>
+            <Text style={[s.settingLabel, sel && { fontWeight: '700' }]}>{displayLabel}</Text>
           </View>
         </TouchableOpacity>
       );

@@ -219,7 +219,7 @@
   "okBtn": "OK",
   "angleLabel": "Ángulo de degradado",
   "recentColorsLabel": "Colores recientes",
-  "changelogContent": "V1.0.0\n• App minimalista de 4 pestañas para hábitos y enfoque\n• Rachas y repeticiones aisladas por fecha\n• Editor de fondo y recorte de audio\n• 8 idiomas y privacidad 100 % local",
+  "changelogContent": "V1.0.0\n• App minimalista de 4 pestañas para hábitos y enfoque\n• Rachas y repeticiones aisladas por fecha\n• Editor de fondo y recorte de audio\n• 7 idiomas + detección del sistema y privacidad local",
   "userAgreementContent": "Bienvenido a demov1. Tus tareas, fotos y audios se guardan únicamente en tu dispositivo local.",
   "privacyPolicyContent": "Privacidad: demov1 nunca recopila ni sube tus fotos, audios o tareas a servidores externos.",
   "addWidgetToHome": "Añadir a la pantalla de inicio",
@@ -227,5 +227,8 @@
   "widgetPinUnsupportedToast": "Mantén pulsada la pantalla de inicio → Widgets → demov1",
   "updateDownloadingToast": "Preparando actualización V1.0.1…",
   "hueLabel": "Tono",
-  "lightnessLabel": "Luminosidad"
+  "lightnessLabel": "Luminosidad",
+  "listWork": "Trabajo",
+  "listLife": "Vida diaria",
+  "listStudy": "Estudio"
 }
