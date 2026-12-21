@@ -9,7 +9,7 @@ import {
   pickVideoForAudioExtraction,
   playTrimmedAudioRange,
 } from '../bridges/nativeModules';
-import { LockIcon, MusicIcon, PlayIcon, TrashIcon, UploadIcon } from '../components/Icons';
+import { CloseIcon, LockIcon, MusicIcon, PlayIcon, TrashIcon, UploadIcon } from '../components/Icons';
 import { DualRangeSlider, SingleSlider } from '../components/RangeSlider';
 import { sheetStyles as s } from './sheetStyles';
 import { BgDraft, SheetCommonProps, TrimDraft } from './types';
@@ -678,12 +678,24 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
         />
       </View>
 
-      <TextInput
-        style={s.fieldInput}
-        placeholder={tr('soundNamePh')}
-        value={draft.name}
-        onChangeText={(name) => setDraft((p) => ({ ...p, name }))}
-      />
+      <View style={localStyles.nameInputWrap}>
+        <TextInput
+          style={[s.fieldInput, { flex: 1, paddingRight: 32 }]}
+          placeholder={tr('soundNamePh')}
+          value={draft.name}
+          onChangeText={(name) => setDraft((p) => ({ ...p, name }))}
+          clearButtonMode="while-editing"
+        />
+        {draft.name.length > 0 && (
+          <TouchableOpacity
+            style={localStyles.clearNameBtn}
+            hitSlop={8}
+            onPress={() => setDraft((p) => ({ ...p, name: '' }))}
+          >
+            <CloseIcon size={14} color="#818B82" />
+          </TouchableOpacity>
+        )}
+      </View>
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <TouchableOpacity style={[s.secondaryBtn, { flex: 1 }]} onPress={() => onSaveSound(false)}>
@@ -738,8 +750,8 @@ const localStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   phonePreview: {
-    width: 140,
-    aspectRatio: 393 / 852,
+    width: 120,
+    height: 260,
     borderRadius: 22,
     overflow: 'hidden',
     backgroundColor: '#EAECE8',
@@ -747,6 +759,21 @@ const localStyles = StyleSheet.create({
     borderColor: '#1A1A1A',
     justifyContent: 'center',
     padding: 12,
+  },
+  nameInputWrap: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  clearNameBtn: {
+    position: 'absolute',
+    right: 10,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EAECE8',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   portholePreview: {
     width: 150,

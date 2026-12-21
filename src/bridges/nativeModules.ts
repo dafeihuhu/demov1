@@ -260,7 +260,7 @@ export async function syncWidgetSnapshot(state: AppState): Promise<WidgetSnapsho
   const serialized = JSON.stringify(snapshot);
   try {
     await AsyncStorage.setItem(WIDGET_SHARED_SNAPSHOT_KEY, serialized);
-    if (Platform.OS === 'android' && NativeModules.Demov1WidgetModule?.syncWidgetData) {
+    if (NativeModules.Demov1WidgetModule?.syncWidgetData) {
       await NativeModules.Demov1WidgetModule.syncWidgetData(serialized);
     }
   } catch {}

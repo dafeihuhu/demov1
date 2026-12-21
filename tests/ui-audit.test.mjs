@@ -80,18 +80,20 @@ assert.ok(appSrc.includes('SafeAreaProvider') && appSrc.includes('useSafeAreaIns
 assert.ok(appSrc.includes('top: insets.top + 12'), 'Toast must respect insets.top');
 assert.ok(appSrc.includes('!keyboardVisible'), 'TabBar/FAB must hide when keyboard is visible');
 assert.ok(appSrc.includes("centerModal === 'checkUpdate'") && appSrc.includes("tr('goUpdate')"), 'Check update modal must have Cancel/Update dual buttons');
-assert.ok(sheetCompSrc.includes('KeyboardAvoidingView') && sheetCompSrc.includes('statusBarTranslucent'), 'SpringBottomSheet must include KeyboardAvoidingView + statusBarTranslucent');
-assert.ok(wheelSrc.includes('statusBarTranslucent'), 'WheelDurationModal must include statusBarTranslucent');
+assert.ok(sheetCompSrc.includes('KeyboardAvoidingView') && !sheetCompSrc.includes('<Modal'), 'SpringBottomSheet must use deadlock-free Overlay Portal + KeyboardAvoidingView');
+assert.ok(!wheelSrc.includes('<Modal') && wheelSrc.includes('PAD_V = ITEM_HEIGHT * 2'), 'WheelDurationModal must use deadlock-free Overlay Portal + exact center alignment');
+assert.ok(!appSrc.includes('<Modal'), 'App.tsx must not use native <Modal> to prevent iOS UIKit touch-freeze race conditions');
 assert.equal(appJson.expo.android.softwareKeyboardLayoutMode, 'pan', 'app.json android softwareKeyboardLayoutMode must be pan');
 
-// Regression checks for Redmi K70 device-discovered issues
+// Regression checks for Redmi K70 & iPhone device-discovered issues
 const todoSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'TodoSheets.tsx'), 'utf8');
 const mediaSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'MediaSheets.tsx'), 'utf8');
 const pluginSrc = fs.readFileSync(path.join(root, 'plugins', 'withDemov1Native.js'), 'utf8');
 assert.ok(todoSheetSrc.includes('Array.isArray(rawWeekdays)'), 'TaskEditorSheet must guard weekdays array to prevent crash');
 assert.ok(todoSheetSrc.includes("tr('spectrum')") && todoSheetSrc.includes('onChangeEnd'), 'HeartColorSheet must have Spectrum mode and onChangeEnd recentColors');
-assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,'), 'ThemeBgSheet solid tiles must use explicit height, not aspectRatio: 1');
+assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,') && mediaSheetSrc.includes('height: 260'), 'ThemeBgSheet solid tiles & 393:852 preview must use explicit height');
 assert.ok(pluginSrc.includes('Demov1WidgetProvider') && pluginSrc.includes('Demov1WidgetPackage'), 'Config plugin must register Android AppWidgetProvider & NativeModule');
-console.log('PASS [5/5] All iOS & Android platform fixes + device regression guards verified');
+assert.ok(pluginSrc.includes('com.apple.widgetkit-extension') && pluginSrc.includes('Demov1WidgetBridge'), 'Config plugin must register iOS WidgetKit extension & App Group bridge');
+console.log('PASS [5/5] All iOS & Android platform fixes + WidgetKit + deadlock-free Overlay guards verified');
 
 console.log('\nALL 5 UI & REGRESSION AUDIT SUITES PASSED (0 errors)!');

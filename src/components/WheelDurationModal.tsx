@@ -1,9 +1,10 @@
-// V8/FINAL: White-card 1-200 min Scrollable Drum Wheel Picker Modal
+// White-Card 1-200 min Wheel Duration Picker (Overlay Portal architecture: Zero iOS Modal deadlock, exact center alignment)
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal,
+  BackHandler,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,7 +12,9 @@ import {
   View,
 } from 'react-native';
 
-const ITEM_HEIGHT = 40;
+const ITEM_HEIGHT = 44;
+const WHEEL_HEIGHT = ITEM_HEIGHT * 5; // 220px
+const PAD_V = ITEM_HEIGHT * 2; // 88px -> item 0 centers exactly at top: 88..132
 const ITEMS = Array.from({ length: 200 }, (_, i) => i + 1);
 
 export interface WheelDurationModalProps {
@@ -35,175 +38,200 @@ export const WheelDurationModal: React.FC<WheelDurationModalProps> = ({
   onCancel,
   onConfirm,
 }) => {
-  const [selected, setSelected] = useState(Math.max(1, Math.min(200, initialMinutes || 25)));
+  const safeInit = Math.max(1, Math.min(200, Math.round(initialMinutes || 25)));
+  const [selected, setSelected] = useState(safeInit);
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onCancel();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onCancel]);
+
+  useEffect(() => {
     if (visible) {
-      const clamped = Math.max(1, Math.min(200, initialMinutes || 25));
+      const clamped = Math.max(1, Math.min(200, Math.round(initialMinutes || 25)));
       setSelected(clamped);
-      setTimeout(() => {
+      const t = setTimeout(() => {
         scrollRef.current?.scrollTo({ y: (clamped - 1) * ITEM_HEIGHT, animated: false });
       }, 30);
+      return () => clearTimeout(t);
     }
   }, [visible, initialMinutes]);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
-    const idx = Math.max(0, Math.min(199, Math.round(y / ITEM_HEIGHT)));
-    setSelected(idx + 1);
+    const idx = Math.max(0, Math.min(ITEMS.length - 1, Math.round(y / ITEM_HEIGHT)));
+    const nextVal = ITEMS[idx];
+    if (nextVal !== selected) setSelected(nextVal);
   };
 
   if (!visible) return null;
 
   return (
-    <Modal transparent statusBarTranslucent visible={visible} animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
-          <Text style={styles.title}>{title}</Text>
+    <View style={styles.overlay}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onCancel}>
+        <View style={styles.backdrop} />
+      </Pressable>
 
-          <View style={styles.wheelWrap}>
-            <View style={styles.highlightBand} pointerEvents="none" />
-            <ScrollView
-              ref={scrollRef}
-              style={styles.wheelScroll}
-              contentContainerStyle={{ paddingVertical: 68 }}
-              showsVerticalScrollIndicator={false}
-              snapToInterval={ITEM_HEIGHT}
-              decelerationRate="fast"
-              onScroll={handleScroll}
-              scrollEventThrottle={16}
-            >
-              {ITEMS.map((v) => {
-                const active = v === selected;
-                return (
-                  <TouchableOpacity
-                    key={v}
-                    style={styles.wheelItem}
-                    onPress={() => {
-                      setSelected(v);
-                      scrollRef.current?.scrollTo({ y: (v - 1) * ITEM_HEIGHT, animated: true });
-                    }}
-                  >
-                    <Text style={[styles.wheelText, active && styles.wheelTextActive]}>{v}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-            <View style={styles.unitLabelWrap} pointerEvents="none">
-              <Text style={styles.unitLabel}>{unitLabel}</Text>
-            </View>
-          </View>
+      <View style={styles.card}>
+        <Text style={styles.title}>{title}</Text>
 
-          <View style={styles.actions}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
-              <Text style={styles.cancelText}>{cancelLabel}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.saveBtn} onPress={() => onConfirm(selected)}>
-              <Text style={styles.saveText}>{saveLabel}</Text>
-            </TouchableOpacity>
+        <View style={styles.wheelWrap}>
+          <View style={styles.highlightBand} pointerEvents="none" />
+          <ScrollView
+            ref={scrollRef}
+            style={styles.wheelScroll}
+            contentContainerStyle={{ paddingVertical: PAD_V }}
+            showsVerticalScrollIndicator={false}
+            snapToInterval={ITEM_HEIGHT}
+            decelerationRate="fast"
+            bounces={false}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
+          >
+            {ITEMS.map((v) => {
+              const active = v === selected;
+              return (
+                <TouchableOpacity
+                  key={v}
+                  style={styles.wheelItem}
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    setSelected(v);
+                    scrollRef.current?.scrollTo({ y: (v - 1) * ITEM_HEIGHT, animated: true });
+                  }}
+                >
+                  <Text style={[styles.itemText, active && styles.itemTextActive]}>{v}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          <View style={styles.unitOverlay} pointerEvents="none">
+            <Text style={styles.unitLabel}>{unitLabel}</Text>
           </View>
         </View>
+
+        <View style={styles.actions}>
+          <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
+            <Text style={styles.cancelText}>{cancelLabel}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.saveBtn} onPress={() => onConfirm(selected)}>
+            <Text style={styles.saveText}>{saveLabel}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
-    </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 120,
+    elevation: 24,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
   },
+  backdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
   card: {
     width: '100%',
-    maxWidth: 310,
+    maxWidth: 320,
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
-    paddingVertical: 20,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    gap: 14,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 16,
   },
   title: {
     fontSize: 16,
     fontWeight: '700',
     color: '#1A1A1A',
+    textAlign: 'center',
+    marginBottom: 12,
   },
   wheelWrap: {
-    width: '100%',
-    height: 176,
+    height: WHEEL_HEIGHT,
     position: 'relative',
-    justifyContent: 'center',
+    overflow: 'hidden',
   },
   highlightBand: {
     position: 'absolute',
-    left: 12,
-    right: 12,
-    top: 68,
+    left: 0,
+    right: 0,
+    top: PAD_V,
     height: ITEM_HEIGHT,
-    backgroundColor: 'rgba(120,120,128,0.12)',
-    borderRadius: 10,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F2',
   },
   wheelScroll: {
-    width: '100%',
-    height: 176,
+    height: WHEEL_HEIGHT,
   },
   wheelItem: {
     height: ITEM_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  wheelText: {
-    fontSize: 18,
-    color: '#8E8E93',
+  itemText: {
+    fontSize: 17,
+    color: '#9CA3AF',
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
-  wheelTextActive: {
+  itemTextActive: {
     fontSize: 22,
-    fontWeight: '700',
     color: '#1A1A1A',
+    fontWeight: '700',
   },
-  unitLabelWrap: {
+  unitOverlay: {
     position: 'absolute',
-    right: '33%',
-    top: 78,
+    top: PAD_V,
+    height: ITEM_HEIGHT,
+    right: 68,
+    justifyContent: 'center',
   },
   unitLabel: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#1A1A1A',
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#5F5E5A',
   },
   actions: {
     flexDirection: 'row',
     gap: 10,
-    width: '100%',
+    marginTop: 16,
   },
   cancelBtn: {
     flex: 1,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#F1F2EE',
+    paddingVertical: 12,
+    borderRadius: 999,
+    backgroundColor: '#F2F3F0',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   cancelText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: '#5F5E5A',
   },
   saveBtn: {
     flex: 1,
-    height: 42,
-    borderRadius: 21,
+    paddingVertical: 12,
+    borderRadius: 999,
     backgroundColor: '#1A1A1A',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     color: '#FFFFFF',
   },
 });

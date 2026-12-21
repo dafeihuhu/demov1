@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   AppState as RNAppState,
+  BackHandler,
   Dimensions,
   Image,
   Keyboard,
-  Modal,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -97,6 +98,15 @@ const YESTERDAY_KEY = offsetDateKey(-1);
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const TAB_ORDER: Array<AppState['tab']> = ['todo', 'focus', 'calendar', 'settings'];
 
+function sanitizeSoundName(raw: string): string {
+  const noQuery = (raw || '').split('?')[0].split('/').pop() || '';
+  const base = noQuery.replace(/\.[^/.]+$/, '').trim();
+  if (!base || /^[0-9a-f_-]{16,}$/i.test(base)) {
+    return 'Audio';
+  }
+  return base.length > 20 ? base.slice(0, 20) : base;
+}
+
 function getFocusTotalSeconds(focus: AppState['focus']): number {
   if (focus.mode === 'countdown') return Math.max(1, focus.customCountdownMin) * 60;
   if (focus.phase === 'shortBreak') return Math.max(1, focus.shortBreakMin) * 60;
@@ -180,6 +190,16 @@ function AppInner() {
       return next;
     });
   }, []);
+
+  // Handle Android back button for centered overlay dialogs
+  useEffect(() => {
+    if (!centerModal) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setCenterModal(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [centerModal]);
 
   // Track keyboard visibility so Android/iOS hide floating TabBar & FAB cleanly
   useEffect(() => {
@@ -531,7 +551,7 @@ function AppInner() {
     showToast,
     openWheelModal: (target, title, initial) => {
       setActiveSheet(null);
-      setTimeout(() => setWheelModal({ visible: true, target, title, initial }), 220);
+      setWheelModal({ visible: true, target, title, initial });
     },
     openCenterModal: (type) => setCenterModal(type),
     playSoundById,
@@ -590,7 +610,7 @@ function AppInner() {
                 sourceType: meta.sourceType,
                 startSec: 0,
                 endSec: Math.min(15, Math.max(1, meta.durationSec)),
-                name: meta.fileName.replace(/\.[^/.]+$/, ''),
+                name: sanitizeSoundName(meta.fileName),
               });
               setActiveSheet('soundTrim');
             }}
@@ -829,26 +849,31 @@ function AppInner() {
         {/* ==================== TAB 2: FOCUS ==================== */}
         {state.tab === 'focus' && (
           <View style={{ alignItems: 'center', gap: 16 }}>
-            <View style={[styles.todoTopbar, { width: '100%' }]}>
+            <View style={[styles.todoTopbar, { width: '100%', gap: 6 }]}>
               <TouchableOpacity
-                style={[styles.todoLeft, headerBadgeStyle]}
+                style={[styles.todoLeft, { flexShrink: 1 }, headerBadgeStyle]}
                 onPress={() => setActiveSheet('focusTags')}
               >
-                <Text style={styles.pageTitle}>{tr('quickFocus')}</Text>
-                <ChevronDownIcon size={16} color="#1A1A1A" />
+                <Text style={[styles.pageTitle, { fontSize: 19 }]} numberOfLines={1}>
+                  {tr('quickFocus')}
+                </Text>
+                <ChevronDownIcon size={15} color="#1A1A1A" />
               </TouchableOpacity>
 
-              <View style={styles.todoActions}>
-                <View style={[styles.pillCard, { backgroundColor: cardBgColor }]}>
-                  <HeartIcon heart={state.theme.heart} size={14} />
-                  <Text style={{ fontSize: 12, color: '#5F5E5A', fontWeight: '600' }}>
+              <View style={[styles.todoActions, { flexShrink: 0, gap: 6 }]}>
+                <View style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 10 }]}>
+                  <HeartIcon heart={state.theme.heart} size={13} />
+                  <Text
+                    style={{ fontSize: 11.5, color: '#5F5E5A', fontWeight: '600' }}
+                    numberOfLines={1}
+                  >
                     {tr('todayShort')} {state.focus.todayFocusMin}
                     {tr('minUnit')} · {tr('weekShort')} {state.focus.weekFocusMin}
                     {tr('minUnit')}
                   </Text>
                 </View>
                 <TouchableOpacity
-                  style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 10 }]}
+                  style={[styles.pillCard, { backgroundColor: cardBgColor, paddingHorizontal: 9 }]}
                   onPress={() => setActiveSheet('focusSettings')}
                 >
                   <GearIcon size={17} color="#1A1A1A" />
@@ -1292,7 +1317,14 @@ function AppInner() {
                   style={styles.tabItem}
                   onPress={() => updateState((p) => ({ ...p, tab: tb }))}
                 >
-                  <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{lbl}</Text>
+                  <Text
+                    style={[styles.tabLabel, active && styles.tabLabelActive]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.76}
+                  >
+                    {lbl}
+                  </Text>
                 </TouchableOpacity>
               );
             })}
@@ -1332,15 +1364,10 @@ function AppInner() {
         }}
       />
 
-      {/* Centered Modals: Exit Focus / Timer Ended / Check Update / Unsubscribe */}
-      <Modal
-        transparent
-        statusBarTranslucent
-        visible={centerModal !== null}
-        animationType="fade"
-        onRequestClose={() => setCenterModal(null)}
-      >
-        <View style={styles.centerBackdrop}>
+      {/* Centered Overlay Dialogs: Exit Focus / Timer Ended / Check Update / Unsubscribe (Zero iOS Modal deadlock) */}
+      {centerModal !== null && (
+        <View style={styles.centerOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCenterModal(null)} />
           <View style={styles.centerCard}>
             <Text style={styles.centerText}>
               {centerModal === 'exitFocus'
@@ -1396,15 +1423,15 @@ function AppInner() {
               </View>
             ) : (
               <TouchableOpacity
-                style={[styles.centerBtnDark, { width: '100%' }]}
+                style={styles.centerBtnSingle}
                 onPress={() => setCenterModal(null)}
               >
-                <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{tr('okBtn')}</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>{tr('okBtn')}</Text>
               </TouchableOpacity>
             )}
           </View>
         </View>
-      </Modal>
+      )}
 
       {/* SafeArea-aware Toast Overlay (never overlaps iPhone Dynamic Island or Android StatusBar) */}
       {toastMsg && (
@@ -1631,8 +1658,10 @@ const styles = StyleSheet.create({
   tabItem: { flex: 1, height: '100%', alignItems: 'center', justifyContent: 'center' },
   tabLabel: { fontSize: 13, fontWeight: '600', color: '#818B82' },
   tabLabelActive: { color: '#1A1A1A', fontWeight: '700' },
-  centerBackdrop: {
-    flex: 1,
+  centerOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 130,
+    elevation: 26,
     backgroundColor: 'rgba(0,0,0,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1670,8 +1699,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A1A1A',
     alignItems: 'center',
   },
+  centerBtnSingle: {
+    width: '100%',
+    paddingVertical: 12,
+    borderRadius: 999,
+    backgroundColor: '#1A1A1A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   toast: {
     position: 'absolute',
+    zIndex: 150,
+    elevation: 30,
     alignSelf: 'center',
     backgroundColor: 'rgba(26,26,26,0.92)',
     paddingHorizontal: 14,

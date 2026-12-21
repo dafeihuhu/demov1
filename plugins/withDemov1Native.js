@@ -8,6 +8,7 @@ const {
   withGradleProperties,
   withProjectBuildGradle,
   withMainApplication,
+  withXcodeProject,
   withDangerousMod,
 } = require('@expo/config-plugins');
 
@@ -251,6 +252,234 @@ class Demov1WidgetPackage : ReactPackage {
 }
 `;
 
+const IOS_WIDGET_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>$(DEVELOPMENT_LANGUAGE)</string>
+  <key>CFBundleDisplayName</key>
+  <string>demov1</string>
+  <key>CFBundleExecutable</key>
+  <string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundleIdentifier</key>
+  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>$(PRODUCT_NAME)</string>
+  <key>CFBundlePackageType</key>
+  <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.widgetkit-extension</string>
+  </dict>
+</dict>
+</plist>
+`;
+
+const IOS_WIDGET_ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>group.com.demov1.app</string>
+  </array>
+</dict>
+</plist>
+`;
+
+const IOS_WIDGET_SWIFT = `import WidgetKit
+import SwiftUI
+
+struct Demov1WidgetTask: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let done: Bool
+}
+
+struct Demov1Snapshot: Decodable {
+    let todayOpenCount: Int?
+    let streakDays: Int?
+    let todayFocusMin: Int?
+    let pomodoroMin: Int?
+    let desktopKind: String?
+    let desktopBg: String?
+    let topTasks: [Demov1WidgetTask]?
+}
+
+struct Demov1Entry: TimelineEntry {
+    let date: Date
+    let snapshot: Demov1Snapshot?
+}
+
+struct Demov1Provider: TimelineProvider {
+    private let suiteName = "group.com.demov1.app"
+    private let key = "snapshot_json"
+
+    private func loadSnapshot() -> Demov1Snapshot? {
+        guard let defaults = UserDefaults(suiteName: suiteName),
+              let raw = defaults.string(forKey: key),
+              let data = raw.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(Demov1Snapshot.self, from: data)
+    }
+
+    func placeholder(in context: Context) -> Demov1Entry {
+        Demov1Entry(date: Date(), snapshot: nil)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (Demov1Entry) -> Void) {
+        completion(Demov1Entry(date: Date(), snapshot: loadSnapshot()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<Demov1Entry>) -> Void) {
+        let entry = Demov1Entry(date: Date(), snapshot: loadSnapshot())
+        let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
+        completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
+private func colorFromHex(_ hex: String?) -> Color {
+    let cleaned = (hex ?? "#FFFFFF").trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    var int: UInt64 = 0
+    Scanner(string: cleaned).scanHexInt64(&int)
+    let r = Double((int >> 16) & 0xFF) / 255.0
+    let g = Double((int >> 8) & 0xFF) / 255.0
+    let b = Double(int & 0xFF) / 255.0
+    return Color(red: r, green: g, blue: b)
+}
+
+struct Demov1WidgetView: View {
+    @Environment(\\.widgetFamily) var family
+    var entry: Demov1Entry
+
+    var body: some View {
+        let snap = entry.snapshot
+        let bgHex = snap?.desktopBg ?? "#FFFFFF"
+        let isDark = bgHex.uppercased() == "#1A1A1A"
+        let fgPrimary: Color = isDark ? .white : Color(red: 0.1, green: 0.1, blue: 0.1)
+        let fgMuted: Color = isDark ? Color(white: 0.68) : Color(red: 0.5, green: 0.54, blue: 0.51)
+        let streak = snap?.streakDays ?? 0
+        let focusMin = snap?.todayFocusMin ?? 0
+        let openCount = snap?.todayOpenCount ?? 0
+        let kind = snap?.desktopKind ?? "habits"
+        let tasks = snap?.topTasks ?? []
+
+        if family == .accessoryRectangular {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("demov1 · \\(streak)d")
+                    .font(.caption.bold())
+                Text("\\(openCount) todo · \\(focusMin)m focus")
+                    .font(.caption2)
+            }
+        } else {
+            ZStack {
+                colorFromHex(bgHex)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(kind == "focus" ? "demov1 · Focus" : "demov1")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(fgPrimary)
+                        Spacer()
+                        Text("\\(streak)d")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(fgMuted)
+                    }
+
+                    if kind == "focus" {
+                        Spacer()
+                        Text(String(format: "%02d:00", snap?.pomodoroMin ?? 25))
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundColor(fgPrimary)
+                        Text("Today \\(focusMin)m")
+                            .font(.system(size: 11))
+                            .foregroundColor(fgMuted)
+                        Spacer()
+                    } else {
+                        if tasks.isEmpty {
+                            Text("Open demov1 to plan your day")
+                                .font(.system(size: 12))
+                                .foregroundColor(fgMuted)
+                        } else {
+                            let limit = family == .systemLarge ? 6 : 3
+                            ForEach(tasks.prefix(limit)) { item in
+                                Text("\\(item.done ? "✓" : "•") \\(item.title)")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(item.done ? fgMuted : fgPrimary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+}
+
+@main
+struct Demov1WidgetBundle: WidgetBundle {
+    var body: some Widget {
+        Demov1Widget()
+    }
+}
+
+struct Demov1Widget: Widget {
+    let kind: String = "Demov1Widget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: Demov1Provider()) { entry in
+            Demov1WidgetView(entry: entry)
+        }
+        .configurationDisplayName("demov1")
+        .description("Today's habits, streak & focus timer.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
+    }
+}
+`;
+
+const IOS_BRIDGE_SWIFT = `import Foundation
+import WidgetKit
+
+@objc(Demov1WidgetModule)
+class Demov1WidgetModule: NSObject {
+    @objc
+    static func requiresMainQueueSetup() -> Bool {
+        return false
+    }
+
+    @objc(syncWidgetData:resolver:rejecter:)
+    func syncWidgetData(_ snapshotJson: String, resolver resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
+        if let defaults = UserDefaults(suiteName: "group.com.demov1.app") {
+            defaults.set(snapshotJson, forKey: "snapshot_json")
+            defaults.synchronize()
+        }
+        if #available(iOS 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        resolve(true)
+    }
+}
+`;
+
+const IOS_BRIDGE_OBJC = `#import <React/RCTBridgeModule.h>
+
+@interface RCT_EXTERN_MODULE(Demov1WidgetModule, NSObject)
+RCT_EXTERN_METHOD(syncWidgetData:(NSString *)snapshotJson
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+`;
+
 module.exports = function withDemov1Native(config) {
   config = withEntitlementsPlist(config, (mod) => {
     mod.modResults['com.apple.security.application-groups'] = ['group.com.demov1.app'];
@@ -348,6 +577,79 @@ module.exports = function withDemov1Native(config) {
         /classpath\(['"]org\.jetbrains\.kotlin:kotlin-gradle-plugin['"]\)/g,
         "classpath('org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.25')"
       );
+    }
+    return mod;
+  });
+
+  // iOS WidgetKit Extension files + App Group Swift bridge
+  config = withDangerousMod(config, [
+    'ios',
+    async (mod) => {
+      const iosRoot = mod.modRequest.platformProjectRoot;
+      const appName = mod.modRequest.projectName || 'demov1';
+      const widgetDir = path.join(iosRoot, 'Demov1Widget');
+      const appDir = path.join(iosRoot, appName);
+
+      fs.mkdirSync(widgetDir, { recursive: true });
+      fs.mkdirSync(appDir, { recursive: true });
+
+      fs.writeFileSync(path.join(widgetDir, 'Info.plist'), IOS_WIDGET_INFO_PLIST, 'utf8');
+      fs.writeFileSync(path.join(widgetDir, 'Demov1Widget.entitlements'), IOS_WIDGET_ENTITLEMENTS, 'utf8');
+      fs.writeFileSync(path.join(widgetDir, 'Demov1Widget.swift'), IOS_WIDGET_SWIFT, 'utf8');
+      fs.writeFileSync(path.join(appDir, 'Demov1WidgetBridge.swift'), IOS_BRIDGE_SWIFT, 'utf8');
+      fs.writeFileSync(path.join(appDir, 'Demov1WidgetBridge.m'), IOS_BRIDGE_OBJC, 'utf8');
+      return mod;
+    },
+  ]);
+
+  config = withXcodeProject(config, (mod) => {
+    const project = mod.modResults;
+    const appName = mod.modRequest.projectName || 'demov1';
+    const mainTarget = project.getFirstTarget();
+
+    // Add Swift/ObjC bridge files to main app target
+    const appGroupKey = project.findPBXGroupKey({ name: appName }) || project.getFirstProject().firstProject.mainGroup;
+    if (!project.hasFile(`${appName}/Demov1WidgetBridge.swift`)) {
+      project.addSourceFile(`${appName}/Demov1WidgetBridge.swift`, { target: mainTarget.uuid }, appGroupKey);
+    }
+    if (!project.hasFile(`${appName}/Demov1WidgetBridge.m`)) {
+      project.addSourceFile(`${appName}/Demov1WidgetBridge.m`, { target: mainTarget.uuid }, appGroupKey);
+    }
+
+    // Add Demov1Widget WidgetKit app_extension target once
+    const existingTarget = project.pbxTargetByName('Demov1Widget');
+    if (!existingTarget) {
+      const widgetTarget = project.addTarget('Demov1Widget', 'app_extension', 'Demov1Widget', 'com.demov1.app.widget');
+      const widgetGroup = project.addPbxGroup(
+        ['Info.plist', 'Demov1Widget.entitlements'],
+        'Demov1Widget',
+        'Demov1Widget'
+      );
+      const rootGroupKey = project.getFirstProject().firstProject.mainGroup;
+      project.addToPbxGroup(widgetGroup.uuid, rootGroupKey);
+
+      project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', widgetTarget.uuid);
+      project.addSourceFile('Demov1Widget/Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
+      project.addBuildPhase(['WidgetKit.framework', 'SwiftUI.framework'], 'PBXFrameworksBuildPhase', 'Frameworks', widgetTarget.uuid);
+      project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', widgetTarget.uuid);
+
+      const configs = project.pbxXCBuildConfigurationSection();
+      for (const key of Object.keys(configs)) {
+        const cfg = configs[key];
+        if (cfg && cfg.buildSettings && cfg.buildSettings.PRODUCT_BUNDLE_IDENTIFIER === '"com.demov1.app.widget"') {
+          cfg.buildSettings.SWIFT_VERSION = '5.0';
+          cfg.buildSettings.IPHONEOS_DEPLOYMENT_TARGET = '16.0';
+          cfg.buildSettings.TARGETED_DEVICE_FAMILY = '"1,2"';
+          cfg.buildSettings.INFOPLIST_FILE = '"Demov1Widget/Info.plist"';
+          cfg.buildSettings.CODE_SIGN_ENTITLEMENTS = '"Demov1Widget/Demov1Widget.entitlements"';
+          cfg.buildSettings.GENERATE_INFOPLIST_FILE = 'NO';
+          cfg.buildSettings.SKIP_INSTALL = 'YES';
+          cfg.buildSettings.APPLICATION_EXTENSION_API_ONLY = 'YES';
+          cfg.buildSettings.MARKETING_VERSION = '1.0.0';
+          cfg.buildSettings.CURRENT_PROJECT_VERSION = '1';
+          cfg.buildSettings.LD_RUNPATH_SEARCH_PATHS = '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"';
+        }
+      }
     }
     return mod;
   });

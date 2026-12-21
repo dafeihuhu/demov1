@@ -1,10 +1,10 @@
-// Unified Spring Bottom Sheet (Stiffness 260, Damping 24, Backdrop 0.45, Zero Flash, Keyboard & SafeArea aware)
+// Unified Spring Bottom Sheet (Overlay Portal architecture: Zero UIKit Modal deadlock on iOS, Stiffness 260, Damping 24)
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  BackHandler,
   Dimensions,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -37,6 +37,15 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
+
+  useEffect(() => {
     if (visible) {
       setMounted(true);
       Animated.parallel([
@@ -49,7 +58,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
         }),
         Animated.timing(backdropOpacity, {
           toValue: 0.45,
-          duration: 220,
+          duration: 200,
           useNativeDriver: true,
         }),
       ]).start();
@@ -57,12 +66,12 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
       Animated.parallel([
         Animated.timing(translateY, {
           toValue: SCREEN_HEIGHT,
-          duration: 220,
+          duration: 200,
           useNativeDriver: true,
         }),
         Animated.timing(backdropOpacity, {
           toValue: 0,
-          duration: 200,
+          duration: 180,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -74,13 +83,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
   if (!mounted) return null;
 
   return (
-    <Modal
-      transparent
-      statusBarTranslucent
-      visible={mounted}
-      animationType="none"
-      onRequestClose={onClose}
-    >
+    <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -118,11 +121,16 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
           </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>
-    </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 100,
+    elevation: 20,
+  },
   root: {
     flex: 1,
     justifyContent: 'flex-end',

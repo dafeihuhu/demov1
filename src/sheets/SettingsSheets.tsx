@@ -136,7 +136,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
                 entitlement: { ...p.entitlement, trialCancelled: true },
               }));
               setActiveSheet(null);
-              setTimeout(() => openCenterModal('unsubscribe'), 240);
+              openCenterModal('unsubscribe');
             }}
           >
             <Text style={s.dangerBtnText}>{tr('unsubscribeBtn')}</Text>
@@ -154,7 +154,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
         const info = prices[pl];
         const subtitle =
           pl === 'annual'
-            ? `${prices.annual.trial}${tr('freeTrialNoCharge')} → ${prices.annual.price}${tr('perYear')}`
+            ? `${tr('trialActive')}${tr('freeTrialNoCharge')} → ${prices.annual.price}${tr('perYear')}`
             : pl === 'lifetime'
             ? tr('oneTimePurchase')
             : tr('perMonth');
@@ -194,7 +194,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
           {isFullPro
             ? tr('alreadyProBtn')
             : selectedPlan === 'annual' && !state.entitlement.trialUsed
-            ? prices.annual.trial
+            ? tr('trialActive')
             : tr('upgradePro')}
         </Text>
       </TouchableOpacity>
@@ -329,7 +329,7 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
             ))}
           </View>
 
-          {Platform.OS === 'android' && (
+          {Platform.OS === 'android' ? (
             <TouchableOpacity
               style={s.primaryBtn}
               onPress={async () => {
@@ -339,6 +339,10 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
             >
               <Text style={s.primaryBtnText}>{tr('addWidgetToHome')}</Text>
             </TouchableOpacity>
+          ) : (
+            <Text style={[s.mutedText, { textAlign: 'center' }]}>
+              {tr('widgetPinUnsupportedToast')}
+            </Text>
           )}
         </View>
       ) : (
@@ -601,7 +605,7 @@ export const AboutSheet: React.FC<SheetCommonProps> = ({
         style={s.settingRow}
         onPress={() => {
           setActiveSheet(null);
-          setTimeout(() => openCenterModal('checkUpdate'), 240);
+          openCenterModal('checkUpdate');
         }}
       >
         <Text style={s.settingLabel}>{tr('checkUpdate')}</Text>
