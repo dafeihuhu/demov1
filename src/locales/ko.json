@@ -221,5 +221,11 @@
   "recentColorsLabel": "최근 색상",
   "changelogContent": "V1.0.0\n• 4탭 미니멀 습관 체크 및 집중 타이머\n• 날짜별 독립 반복 완료 및 연속 기록\n• 배경 6축 편집 및 오디오 구간 자르기\n• 8개 언어 실시간 전환 및 로컬 개인정보 보호",
   "userAgreementContent": "demov1은 로컬 우선 앱입니다. 모든 할 일, 사진, 오디오는 사용자 기기 내부에만 저장됩니다.",
-  "privacyPolicyContent": "개인정보 보호: demov1은 사진, 오디오, 할 일 데이터를 외부 서버로 수집하거나 업로드하지 않습니다."
+  "privacyPolicyContent": "개인정보 보호: demov1은 사진, 오디오, 할 일 데이터를 외부 서버로 수집하거나 업로드하지 않습니다.",
+  "addWidgetToHome": "홈 화면에 추가",
+  "widgetPinSentToast": "홈 화면 추가를 요청했습니다. 시스템 팝업에서 확인하세요.",
+  "widgetPinUnsupportedToast": "홈 화면 빈 공간을 길게 눌러 위젯에서 demov1을 선택하세요",
+  "updateDownloadingToast": "새 버전 V1.0.1 준비 중…",
+  "hueLabel": "색조",
+  "lightnessLabel": "밝기"
 }

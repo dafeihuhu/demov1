@@ -9,6 +9,7 @@ interface SingleSliderProps {
   step?: number;
   value: number;
   onChange: (val: number) => void;
+  onChangeEnd?: (val: number) => void;
   trackFillColor?: string;
 }
 
@@ -20,11 +21,16 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
   step = 1,
   value,
   onChange,
+  onChangeEnd,
   trackFillColor = '#1A1A1A',
 }) => {
   const [trackWidth, setTrackWidth] = useState(240);
   const trackRef = useRef<View>(null);
   const trackXRef = useRef(0);
+  const onChangeRef = useRef(onChange);
+  const onChangeEndRef = useRef(onChangeEnd);
+  onChangeRef.current = onChange;
+  onChangeEndRef.current = onChangeEnd;
 
   const clampAndSnap = (ratio: number) => {
     const r = Math.max(0, Math.min(1, ratio));
@@ -34,10 +40,14 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
     return Math.max(min, Math.min(max, fixed));
   };
 
-  const updateFromPageX = (pageX: number) => {
+  const updateFromPageX = (pageX: number, finalize: boolean) => {
     if (trackWidth <= 0) return;
     const rel = (pageX - trackXRef.current) / trackWidth;
-    onChange(clampAndSnap(rel));
+    const v = clampAndSnap(rel);
+    onChangeRef.current(v);
+    if (finalize && onChangeEndRef.current) {
+      onChangeEndRef.current(v);
+    }
   };
 
   const panResponder = useRef(
@@ -48,11 +58,14 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
         const px = evt.nativeEvent.pageX;
         trackRef.current?.measureInWindow((x) => {
           trackXRef.current = x;
-          updateFromPageX(px);
+          updateFromPageX(px, false);
         });
       },
       onPanResponderMove: (evt) => {
-        updateFromPageX(evt.nativeEvent.pageX);
+        updateFromPageX(evt.nativeEvent.pageX, false);
+      },
+      onPanResponderRelease: (evt) => {
+        updateFromPageX(evt.nativeEvent.pageX, true);
       },
     }),
   ).current;

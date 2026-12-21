@@ -221,5 +221,11 @@
   "recentColorsLabel": "Recent Colors",
   "changelogContent": "V1.0.0\n• Minimalist 4-tab habit check-in & focus timer\n• Per-date isolated recurring completions & streak tracking\n• Custom background 6-axis framing & audio range trimmer\n• 8-language live switching & offline local-first privacy",
   "userAgreementContent": "Welcome to demov1. This is a local-first app: your tasks, focus sessions, photos, and audio stay strictly on your device. Subscriptions are managed by your app store and can be cancelled anytime.",
-  "privacyPolicyContent": "Privacy Promise: demov1 never collects or uploads your photos, audio files, or tasks to any server. All media processing and notifications run locally on your device."
+  "privacyPolicyContent": "Privacy Promise: demov1 never collects or uploads your photos, audio files, or tasks to any server. All media processing and notifications run locally on your device.",
+  "addWidgetToHome": "Add to Home Screen",
+  "widgetPinSentToast": "Widget pin requested. Confirm in the system prompt.",
+  "widgetPinUnsupportedToast": "Long-press your Home Screen → Widgets → choose demov1",
+  "updateDownloadingToast": "Preparing update V1.0.1…",
+  "hueLabel": "Hue",
+  "lightnessLabel": "Lightness"
 }

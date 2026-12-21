@@ -76,6 +76,15 @@ export const ThemeBgSheet: React.FC<ThemeBgProps> = ({
     onSelectImageForAdjust(uri, 'page');
   };
 
+  const solidRows: Array<Array<{ rgb?: RGB; idx: number; isPlus?: boolean }>> = [
+    SOLID_BG_SWATCHES.slice(0, 4).map((rgb, i) => ({ rgb, idx: i })),
+    SOLID_BG_SWATCHES.slice(4, 8).map((rgb, i) => ({ rgb, idx: i + 4 })),
+    [
+      ...SOLID_BG_SWATCHES.slice(8, 11).map((rgb, i) => ({ rgb, idx: i + 8 })),
+      { idx: 11, isPlus: true },
+    ],
+  ];
+
   return (
     <View style={s.gap12}>
       <View style={s.rowCenter}>
@@ -98,40 +107,51 @@ export const ThemeBgSheet: React.FC<ThemeBgProps> = ({
 
       {tab === 'solid' ? (
         <View style={s.gap12}>
-          <View style={localStyles.grid4}>
-            {SOLID_BG_SWATCHES.map((c, idx) => {
-              const selected =
-                state.theme.page.mode === 'solid' &&
-                state.theme.page.solid.r === c.r &&
-                state.theme.page.solid.g === c.g &&
-                state.theme.page.solid.b === c.b;
-              return (
-                <TouchableOpacity
-                  key={idx}
-                  style={[
-                    localStyles.solidTile,
-                    { backgroundColor: rgbToCss(c) },
-                    selected && localStyles.tileSelected,
-                  ]}
-                  onPress={() => {
-                    updateState((p) => ({
-                      ...p,
-                      theme: {
-                        ...p.theme,
-                        page: { ...p.theme.page, mode: idx === 0 ? 'default' : 'solid', solid: c },
-                      },
-                    }));
-                    showToast(tr('bgSavedToast'));
-                  }}
-                />
-              );
-            })}
-            <TouchableOpacity
-              style={[localStyles.solidTile, localStyles.plusTile]}
-              onPress={() => setCustomOpen((v) => !v)}
-            >
-              <Text style={{ fontSize: 22, color: '#1A1A1A' }}>＋</Text>
-            </TouchableOpacity>
+          <View style={s.gap10}>
+            {solidRows.map((row, rIdx) => (
+              <View key={rIdx} style={localStyles.gridRow}>
+                {row.map((cell) => {
+                  if (cell.isPlus) {
+                    return (
+                      <TouchableOpacity
+                        key="plus"
+                        style={[localStyles.solidTile, localStyles.plusTile]}
+                        onPress={() => setCustomOpen((v) => !v)}
+                      >
+                        <Text style={{ fontSize: 22, color: '#1A1A1A' }}>＋</Text>
+                      </TouchableOpacity>
+                    );
+                  }
+                  const c = cell.rgb!;
+                  const selected =
+                    (cell.idx === 0 && state.theme.page.mode === 'default') ||
+                    (state.theme.page.mode === 'solid' &&
+                      state.theme.page.solid.r === c.r &&
+                      state.theme.page.solid.g === c.g &&
+                      state.theme.page.solid.b === c.b);
+                  return (
+                    <TouchableOpacity
+                      key={cell.idx}
+                      style={[
+                        localStyles.solidTile,
+                        { backgroundColor: rgbToCss(c) },
+                        selected && localStyles.tileSelected,
+                      ]}
+                      onPress={() => {
+                        updateState((p) => ({
+                          ...p,
+                          theme: {
+                            ...p.theme,
+                            page: { ...p.theme.page, mode: cell.idx === 0 ? 'default' : 'solid', solid: c },
+                          },
+                        }));
+                        showToast(tr('bgSavedToast'));
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ))}
           </View>
 
           {customOpen && (
@@ -678,21 +698,25 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
 };
 
 const localStyles = StyleSheet.create({
+  gridRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   grid4: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 10,
   },
   solidTile: {
-    width: '22%',
-    aspectRatio: 1,
+    flex: 1,
+    height: 62,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: 'rgba(0,0,0,0.08)',
   },
   photoTile: {
     width: '22%',
-    aspectRatio: 0.72,
+    height: 92,
     borderRadius: 14,
     overflow: 'hidden',
     backgroundColor: '#EAECE8',

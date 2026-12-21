@@ -83,6 +83,15 @@ assert.ok(appSrc.includes("centerModal === 'checkUpdate'") && appSrc.includes("t
 assert.ok(sheetCompSrc.includes('KeyboardAvoidingView') && sheetCompSrc.includes('statusBarTranslucent'), 'SpringBottomSheet must include KeyboardAvoidingView + statusBarTranslucent');
 assert.ok(wheelSrc.includes('statusBarTranslucent'), 'WheelDurationModal must include statusBarTranslucent');
 assert.equal(appJson.expo.android.softwareKeyboardLayoutMode, 'pan', 'app.json android softwareKeyboardLayoutMode must be pan');
-console.log('PASS [5/5] All iOS & Android platform fixes verified (SafeArea, Keyboard, StatusBar, Dual-Button Update)');
+
+// Regression checks for Redmi K70 device-discovered issues
+const todoSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'TodoSheets.tsx'), 'utf8');
+const mediaSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'MediaSheets.tsx'), 'utf8');
+const pluginSrc = fs.readFileSync(path.join(root, 'plugins', 'withDemov1Native.js'), 'utf8');
+assert.ok(todoSheetSrc.includes('Array.isArray(rawWeekdays)'), 'TaskEditorSheet must guard weekdays array to prevent crash');
+assert.ok(todoSheetSrc.includes("tr('spectrum')") && todoSheetSrc.includes('onChangeEnd'), 'HeartColorSheet must have Spectrum mode and onChangeEnd recentColors');
+assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,'), 'ThemeBgSheet solid tiles must use explicit height, not aspectRatio: 1');
+assert.ok(pluginSrc.includes('Demov1WidgetProvider') && pluginSrc.includes('Demov1WidgetPackage'), 'Config plugin must register Android AppWidgetProvider & NativeModule');
+console.log('PASS [5/5] All iOS & Android platform fixes + device regression guards verified');
 
 console.log('\nALL 5 UI & REGRESSION AUDIT SUITES PASSED (0 errors)!');

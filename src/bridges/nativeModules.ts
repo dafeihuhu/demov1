@@ -4,6 +4,7 @@
 // 3. Album Video-to-Audio Extractor & Strict [startSec, endSec] Range Player (expo-av + expo-image-picker)
 // 4. Desktop & Lock Screen Widget Sync (AppGroup / SharedPreferences)
 
+import { NativeModules, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import * as Haptics from 'expo-haptics';
@@ -256,8 +257,21 @@ export function buildWidgetSnapshot(state: AppState, todayKey: string = formatDa
 
 export async function syncWidgetSnapshot(state: AppState): Promise<WidgetSnapshot> {
   const snapshot = buildWidgetSnapshot(state);
+  const serialized = JSON.stringify(snapshot);
   try {
-    await AsyncStorage.setItem(WIDGET_SHARED_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    await AsyncStorage.setItem(WIDGET_SHARED_SNAPSHOT_KEY, serialized);
+    if (Platform.OS === 'android' && NativeModules.Demov1WidgetModule?.syncWidgetData) {
+      await NativeModules.Demov1WidgetModule.syncWidgetData(serialized);
+    }
   } catch {}
   return snapshot;
+}
+
+export async function requestPinAndroidWidget(): Promise<boolean> {
+  try {
+    if (Platform.OS === 'android' && NativeModules.Demov1WidgetModule?.requestPinWidget) {
+      return Boolean(await NativeModules.Demov1WidgetModule.requestPinWidget());
+    }
+  } catch {}
+  return false;
 }

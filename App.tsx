@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Audio } from 'expo-av';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -157,7 +158,9 @@ function AppInner() {
 
   const [focusRunning, setFocusRunning] = useState(false);
   const [focusElapsedSec, setFocusElapsedSec] = useState(0);
+  const [tabbarWidth, setTabbarWidth] = useState(SCREEN_WIDTH - 46);
   const tabAnim = useRef(new Animated.Value(0)).current;
+  const focusAudioRef = useRef<Audio.Sound | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const tr = useCallback((key: string): string => String(t(key, state.lang)), [state.lang]);
@@ -195,6 +198,7 @@ function AppInner() {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         const base = raw ? { ...createDefaultState(TODAY_KEY), ...JSON.parse(raw) } : createDefaultState(TODAY_KEY);
         const verified = await syncOfflineEntitlementAndClock(base);
+        tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(verified.tab)));
         setState(verified);
       } catch {
         setState(createDefaultState(TODAY_KEY));
@@ -217,21 +221,62 @@ function AppInner() {
     syncDailyReminderNotifications(state, 'demov1').catch(() => {});
   }, [state.dailyReminder]);
 
-  // Animate bottom TabBar slider
+  // Animate bottom TabBar slider (synced whenever tab, keyboard visibility, or width changes)
   useEffect(() => {
-    const idx = TAB_ORDER.indexOf(state.tab);
+    const idx = Math.max(0, TAB_ORDER.indexOf(state.tab));
     Animated.spring(tabAnim, {
       toValue: idx,
       stiffness: 280,
       damping: 26,
       useNativeDriver: true,
     }).start();
-  }, [state.tab]);
+  }, [state.tab, keyboardVisible, tabbarWidth]);
+
+  // Focus background audio playback (custom looped audio or subtle tick)
+  useEffect(() => {
+    let cancelled = false;
+    const stopAudio = async () => {
+      if (focusAudioRef.current) {
+        try {
+          await focusAudioRef.current.stopAsync();
+          await focusAudioRef.current.unloadAsync();
+        } catch {}
+        focusAudioRef.current = null;
+      }
+    };
+
+    if (focusRunning && state.focus.musicMode === 'custom' && state.focus.customMusicUrl) {
+      (async () => {
+        await stopAudio();
+        try {
+          const { sound } = await Audio.Sound.createAsync(
+            { uri: state.focus.customMusicUrl! },
+            { shouldPlay: true, isLooping: true },
+          );
+          if (cancelled) {
+            await sound.unloadAsync();
+          } else {
+            focusAudioRef.current = sound;
+          }
+        } catch {}
+      })();
+    } else {
+      stopAudio();
+    }
+
+    return () => {
+      cancelled = true;
+      stopAudio();
+    };
+  }, [focusRunning, state.focus.musicMode, state.focus.customMusicUrl]);
 
   // Focus timer tick loop
   useEffect(() => {
     if (!focusRunning) return;
     const timer = setInterval(() => {
+      if (state.focus.musicMode === 'tick') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      }
       setFocusElapsedSec((prev) => {
         const next = prev + 1;
         if (state.focus.mode !== 'countup') {
@@ -384,15 +429,16 @@ function AppInner() {
 
   const openBgAdjust = (uri: string, target: 'page' | 'porthole') => {
     const src = target === 'page' ? state.theme.page : state.focus.portholeTheme;
+    const hasExisting = Boolean(src.imageData);
     setBgDraft({
       target,
       imageData: uri,
-      blur: src.blur,
-      lightMask: src.lightMask,
-      cardOpacity: src.cardOpacity,
-      posX: src.posX,
-      posY: src.posY,
-      scale: src.scale,
+      blur: hasExisting ? src.blur : 0,
+      lightMask: hasExisting ? src.lightMask : 15,
+      cardOpacity: src.cardOpacity || 80,
+      posX: src.posX ?? 50,
+      posY: src.posY ?? 50,
+      scale: src.scale || 1.1,
     });
     setActiveSheet('bgAdjust');
   };
@@ -455,8 +501,12 @@ function AppInner() {
   // Background & card opacity
   const pg = state.theme.page;
   const pageTransform = computeImageTransform(pg);
+  const hasPhotoBg = pg.mode === 'image' && Boolean(pg.imageData) && proActive;
   const cardAlpha = Math.max(0.3, Math.min(1, (pg.cardOpacity || 80) / 100));
   const cardBgColor = `rgba(255,255,255,${cardAlpha})`;
+  const headerBadgeStyle = hasPhotoBg
+    ? { backgroundColor: `rgba(255,255,255,${Math.max(0.72, cardAlpha)})`, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 }
+    : undefined;
   const pageBgSolid =
     pg.mode === 'solid' ? `rgb(${pg.solid.r}, ${pg.solid.g}, ${pg.solid.b})` : '#F8F8F8';
 
@@ -781,7 +831,7 @@ function AppInner() {
           <View style={{ alignItems: 'center', gap: 16 }}>
             <View style={[styles.todoTopbar, { width: '100%' }]}>
               <TouchableOpacity
-                style={styles.todoLeft}
+                style={[styles.todoLeft, headerBadgeStyle]}
                 onPress={() => setActiveSheet('focusTags')}
               >
                 <Text style={styles.pageTitle}>{tr('quickFocus')}</Text>
@@ -939,7 +989,9 @@ function AppInner() {
         {state.tab === 'calendar' && (
           <View style={{ gap: 14 }}>
             <View style={styles.todoTopbar}>
-              <Text style={styles.pageTitle}>{tr('calendarTitle')}</Text>
+              <View style={headerBadgeStyle}>
+                <Text style={styles.pageTitle}>{tr('calendarTitle')}</Text>
+              </View>
               <TouchableOpacity
                 style={styles.todayBtn}
                 onPress={() =>
@@ -963,7 +1015,18 @@ function AppInner() {
               <View style={styles.calHeader}>
                 <TouchableOpacity
                   hitSlop={10}
-                  onPress={() => updateState((p) => ({ ...p, calendarMonthOffset: p.calendarMonthOffset - 1 }))}
+                  onPress={() =>
+                    updateState((p) => {
+                      const nextOffset = p.calendarMonthOffset - 1;
+                      const d = new Date();
+                      const dt = new Date(d.getFullYear(), d.getMonth() + nextOffset, 1);
+                      const nextDate =
+                        nextOffset === 0
+                          ? TODAY_KEY
+                          : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-01`;
+                      return { ...p, calendarMonthOffset: nextOffset, selectedCalDate: nextDate };
+                    })
+                  }
                 >
                   <Text style={styles.calArrow}>‹</Text>
                 </TouchableOpacity>
@@ -972,7 +1035,18 @@ function AppInner() {
                 </Text>
                 <TouchableOpacity
                   hitSlop={10}
-                  onPress={() => updateState((p) => ({ ...p, calendarMonthOffset: p.calendarMonthOffset + 1 }))}
+                  onPress={() =>
+                    updateState((p) => {
+                      const nextOffset = p.calendarMonthOffset + 1;
+                      const d = new Date();
+                      const dt = new Date(d.getFullYear(), d.getMonth() + nextOffset, 1);
+                      const nextDate =
+                        nextOffset === 0
+                          ? TODAY_KEY
+                          : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-01`;
+                      return { ...p, calendarMonthOffset: nextOffset, selectedCalDate: nextDate };
+                    })
+                  }
                 >
                   <Text style={styles.calArrow}>›</Text>
                 </TouchableOpacity>
@@ -1035,7 +1109,9 @@ function AppInner() {
         {state.tab === 'settings' && (
           <View style={{ gap: 14 }}>
             <View style={styles.todoTopbar}>
-              <Text style={styles.pageTitle}>{tr('settingsTitle')}</Text>
+              <View style={headerBadgeStyle}>
+                <Text style={styles.pageTitle}>{tr('settingsTitle')}</Text>
+              </View>
             </View>
 
             <View style={[styles.settingCard, { backgroundColor: cardBgColor }]}>
@@ -1172,20 +1248,27 @@ function AppInner() {
       {/* Bottom Floating Capsule TabBar (hidden when keyboard is open) */}
       {!keyboardVisible && (
         <View style={[styles.tabbarWrap, { bottom: Math.max(16, insets.bottom + 8) }]}>
-          <View style={styles.tabbar}>
+          <View
+            style={styles.tabbar}
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 0 && Math.abs(w - tabbarWidth) > 1) setTabbarWidth(w);
+            }}
+          >
             <Animated.View
               style={[
                 styles.tabbarSlider,
                 {
+                  width: Math.max(0, (tabbarWidth - 8) / 4),
                   transform: [
                     {
                       translateX: tabAnim.interpolate({
                         inputRange: [0, 1, 2, 3],
                         outputRange: [
                           0,
-                          (SCREEN_WIDTH - 46) / 4,
-                          ((SCREEN_WIDTH - 46) / 4) * 2,
-                          ((SCREEN_WIDTH - 46) / 4) * 3,
+                          (tabbarWidth - 8) / 4,
+                          ((tabbarWidth - 8) / 4) * 2,
+                          ((tabbarWidth - 8) / 4) * 3,
                         ],
                       }),
                     },
@@ -1277,15 +1360,17 @@ function AppInner() {
                 <TouchableOpacity
                   style={styles.centerBtnAccent}
                   onPress={() => {
-                    const mins = Math.max(1, Math.round(focusElapsedSec / 60));
-                    updateState((p) => ({
-                      ...p,
-                      focus: {
-                        ...p.focus,
-                        todayFocusMin: p.focus.todayFocusMin + mins,
-                        weekFocusMin: p.focus.weekFocusMin + mins,
-                      },
-                    }));
+                    const mins = Math.floor(focusElapsedSec / 60);
+                    if (mins > 0) {
+                      updateState((p) => ({
+                        ...p,
+                        focus: {
+                          ...p.focus,
+                          todayFocusMin: p.focus.todayFocusMin + mins,
+                          weekFocusMin: p.focus.weekFocusMin + mins,
+                        },
+                      }));
+                    }
                     setFocusRunning(false);
                     setFocusElapsedSec(0);
                     setCenterModal(null);
@@ -1303,7 +1388,7 @@ function AppInner() {
                   style={styles.centerBtnDark}
                   onPress={() => {
                     setCenterModal(null);
-                    showToast('V1.0.1');
+                    showToast(tr('updateDownloadingToast'));
                   }}
                 >
                   <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>{tr('goUpdate')}</Text>

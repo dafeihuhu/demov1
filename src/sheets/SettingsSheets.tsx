@@ -4,8 +4,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createDefaultState, STORE_PRICES } from '../core/engine';
-import { activateProSubscription } from '../bridges/nativeModules';
+import { AppState, createDefaultState, STORE_PRICES } from '../core/engine';
+import { activateProSubscription, requestPinAndroidWidget } from '../bridges/nativeModules';
 import { LANGUAGE_OPTIONS } from '../i18n';
 import { CheckIcon, ChevronRightIcon } from '../components/Icons';
 import { HeartIcon } from '../components/HeartIcon';
@@ -202,12 +202,20 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
   );
 };
 
-export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
-  const [surface, setSurface] = useState<'desktop' | 'lock'>('desktop');
-  const [size, setSize] = useState<'sm' | 'md' | 'lg'>('md');
-  const [mode, setMode] = useState<'todo' | 'focus'>('todo');
-  const [bgColor, setBgColor] = useState(WIDGET_COLORS[0]);
+export const WidgetsSheet: React.FC<SheetCommonProps> = ({
+  state,
+  tr,
+  updateState,
+  showToast,
+}) => {
+  const surface = state.widgets.lastTab;
+  const size = state.widgets.desktopSize;
+  const kind = state.widgets.desktopKind;
+  const bgColor = state.widgets.desktopBg || WIDGET_COLORS[0];
   const isDark = bgColor === '#1A1A1A';
+
+  const setWidgetField = (patch: Partial<AppState['widgets']>) =>
+    updateState((p) => ({ ...p, widgets: { ...p.widgets, ...patch } }));
 
   return (
     <View style={s.gap12}>
@@ -216,7 +224,7 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
           <TouchableOpacity
             key={sf}
             style={[s.pill, { flex: 1, alignItems: 'center' }, surface === sf && s.pillActive]}
-            onPress={() => setSurface(sf)}
+            onPress={() => setWidgetField({ lastTab: sf })}
           >
             <Text style={[s.pillText, surface === sf && s.pillTextActive]}>
               {sf === 'desktop' ? tr('desktop') : tr('lockScreen')}
@@ -228,28 +236,28 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
       {surface === 'desktop' ? (
         <View style={s.gap12}>
           <View style={s.rowCenter}>
-            {(['sm', 'md', 'lg'] as const).map((sz) => (
+            {(['small', 'medium', 'large'] as const).map((sz) => (
               <TouchableOpacity
                 key={sz}
                 style={[s.pill, size === sz && s.pillActive]}
-                onPress={() => setSize(sz)}
+                onPress={() => setWidgetField({ desktopSize: sz })}
               >
                 <Text style={[s.pillText, size === sz && s.pillTextActive]}>
-                  {sz === 'sm' ? tr('widgetSmall') : sz === 'md' ? tr('widgetMedium') : tr('widgetLarge')}
+                  {sz === 'small' ? tr('widgetSmall') : sz === 'medium' ? tr('widgetMedium') : tr('widgetLarge')}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
 
           <View style={s.rowCenter}>
-            {(['todo', 'focus'] as const).map((m) => (
+            {(['habits', 'focus'] as const).map((m) => (
               <TouchableOpacity
                 key={m}
-                style={[s.pill, mode === m && s.pillActive]}
-                onPress={() => setMode(m)}
+                style={[s.pill, kind === m && s.pillActive]}
+                onPress={() => setWidgetField({ desktopKind: m })}
               >
-                <Text style={[s.pillText, mode === m && s.pillTextActive]}>
-                  {m === 'todo' ? tr('widgetTodoMode') : tr('widgetFocusMode')}
+                <Text style={[s.pillText, kind === m && s.pillTextActive]}>
+                  {m === 'habits' ? tr('widgetTodoMode') : tr('widgetFocusMode')}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -262,8 +270,8 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
                 localStyles.widgetCard,
                 {
                   backgroundColor: bgColor,
-                  width: size === 'sm' ? 148 : 280,
-                  minHeight: size === 'lg' ? 220 : 136,
+                  width: size === 'small' ? 148 : 280,
+                  minHeight: size === 'large' ? 220 : 136,
                 },
               ]}
             >
@@ -271,15 +279,15 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
                 <View style={s.rowCenter}>
                   <HeartIcon heart={state.theme.heart} size={16} />
                   <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#FFF' : '#1A1A1A' }}>
-                    {mode === 'todo' ? tr('tabTodo') : tr('tabFocus')}
+                    {kind === 'habits' ? tr('tabTodo') : tr('tabFocus')}
                   </Text>
                 </View>
                 <Text style={{ fontSize: 11, color: isDark ? '#A3A3A3' : '#818B82' }}>demov1</Text>
               </View>
 
-              {mode === 'todo' ? (
+              {kind === 'habits' ? (
                 <View style={{ gap: 6, marginTop: 8 }}>
-                  {state.tasks.slice(0, size === 'lg' ? 5 : 2).map((tk) => (
+                  {state.tasks.slice(0, size === 'large' ? 5 : 2).map((tk) => (
                     <Text
                       key={tk.id}
                       style={{ fontSize: 13, color: isDark ? '#EAEAEA' : '#333333' }}
@@ -316,10 +324,22 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({ state, tr }) => {
                   { backgroundColor: c },
                   bgColor === c && { borderWidth: 2.5, borderColor: '#356A5C' },
                 ]}
-                onPress={() => setBgColor(c)}
+                onPress={() => setWidgetField({ desktopBg: c })}
               />
             ))}
           </View>
+
+          {Platform.OS === 'android' && (
+            <TouchableOpacity
+              style={s.primaryBtn}
+              onPress={async () => {
+                const pinned = await requestPinAndroidWidget();
+                showToast(pinned ? tr('widgetPinSentToast') : tr('widgetPinUnsupportedToast'));
+              }}
+            >
+              <Text style={s.primaryBtnText}>{tr('addWidgetToHome')}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       ) : (
         <View style={localStyles.lockPreview}>

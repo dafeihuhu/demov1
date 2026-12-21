@@ -221,5 +221,11 @@
   "recentColorsLabel": "最近使用",
   "changelogContent": "V1.0.0\n• 全新 4 頁極簡陪伴打卡與專注計時體驗\n• 支援待辦重複按日隔離與連續堅持統計\n• 支援自訂背景圖 6 項構圖參數與自訂音訊裁剪\n• 支援 8 語言即時切換與純本地離線隱私保護",
   "userAgreementContent": "歡迎使用 demov1。本應用為純本地優先工具，您的待辦、專注記錄、背景圖片與提示音僅儲存於您本人的裝置本地。訂閱服務由應用商店平台管理，您可隨時取消自動續期。",
-  "privacyPolicyContent": "隱私承諾：demov1 不收集、不上傳您的任何相簿圖片、本地音訊或待辦資料。所有媒體選擇與通知排程均在您的裝置本地完成。"
+  "privacyPolicyContent": "隱私承諾：demov1 不收集、不上傳您的任何相簿圖片、本地音訊或待辦資料。所有媒體選擇與通知排程均在您的裝置本地完成。",
+  "addWidgetToHome": "加入手機桌面",
+  "widgetPinSentToast": "已請求加入桌面，請在系統彈窗中確認",
+  "widgetPinUnsupportedToast": "請在手機桌面長按空白處 → 加入小工具 → 選擇 demov1",
+  "updateDownloadingToast": "正在準備下載新版本 V1.0.1…",
+  "hueLabel": "色相",
+  "lightnessLabel": "明度"
 }

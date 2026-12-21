@@ -1,8 +1,51 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { canCreateOpenTask, RepeatMode, RGB } from '../core/engine';
+import { canCreateOpenTask, isTaskCompletedOnDate, RepeatMode, RGB } from '../core/engine';
+import { t } from '../i18n';
 
 const rgbToCss = (c: RGB) => `rgb(${c.r}, ${c.g}, ${c.b})`;
+
+function normalizeTimeStr(raw: string): string {
+  const s = raw.trim();
+  if (!s) return '';
+  if (/^\d{1,2}$/.test(s)) {
+    const h = Math.min(23, Math.max(0, parseInt(s, 10)));
+    return `${String(h).padStart(2, '0')}:00`;
+  }
+  const m = s.match(/^(\d{1,2})[:：.](\d{1,2})$/);
+  if (m) {
+    const h = Math.min(23, Math.max(0, parseInt(m[1], 10)));
+    const mn = Math.min(59, Math.max(0, parseInt(m[2], 10)));
+    return `${String(h).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
+  }
+  if (/^\d{3,4}$/.test(s)) {
+    const padded = s.padStart(4, '0');
+    const h = Math.min(23, Math.max(0, parseInt(padded.slice(0, 2), 10)));
+    const mn = Math.min(59, Math.max(0, parseInt(padded.slice(2, 4), 10)));
+    return `${String(h).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
+  }
+  return s;
+}
+
+function hslToRgb(h: number, sat: number, light: number): RGB {
+  const s = sat / 100;
+  const l = light / 100;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  return {
+    r: Math.round((r + m) * 255),
+    g: Math.round((g + m) * 255),
+    b: Math.round((b + m) * 255),
+  };
+}
 import { CheckIcon, ChevronRightIcon, HelpIcon, PlayIcon } from '../components/Icons';
 import { HeartIcon } from '../components/HeartIcon';
 import { SingleSlider } from '../components/RangeSlider';
@@ -59,7 +102,10 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
   const currentSoundLabel =
     soundOptions.find((o) => o.id === draft.sound)?.label || tr('soundFollowList');
 
-  const weekdays = (tr('weekdays') as unknown as string[]) || ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+  const rawWeekdays = t('weekdays', state.lang);
+  const weekdays: string[] = Array.isArray(rawWeekdays)
+    ? rawWeekdays
+    : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
   return (
     <View style={s.gap12}>
@@ -109,9 +155,10 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
           <Text style={s.fieldLabel}>{tr('timeOpt')}</Text>
           <TextInput
             style={s.fieldInput}
-            placeholder="--:--"
+            placeholder="09:00"
             value={draft.time}
             onChangeText={(v) => setDraft((p) => ({ ...p, time: v }))}
+            onBlur={() => setDraft((p) => ({ ...p, time: normalizeTimeStr(p.time) }))}
           />
         </View>
       </View>
@@ -377,6 +424,7 @@ export const ListSelectorSheet: React.FC<SheetCommonProps> = ({
 };
 
 export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
+  todayKey,
   tr,
   updateState,
   setActiveSheet,
@@ -394,7 +442,17 @@ export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
     <TouchableOpacity
       style={[s.settingRow, s.settingRowLast]}
       onPress={() => {
-        updateState((p) => ({ ...p, tasks: p.tasks.filter((t) => t.status !== 'completed') }));
+        updateState((p) => {
+          const keptTasks = p.tasks.filter(
+            (tk) => tk.status !== 'completed' && !isTaskCompletedOnDate(p, tk, todayKey),
+          );
+          const keptIds = new Set(keptTasks.map((tk) => tk.id));
+          return {
+            ...p,
+            tasks: keptTasks,
+            completionEvents: p.completionEvents.filter((ev) => keptIds.has(ev.taskId)),
+          };
+        });
         setActiveSheet(null);
         showToast(tr('clearedCompletedToast'));
       }}
@@ -544,13 +602,15 @@ export const HabitPresetsSheet: React.FC<SheetCommonProps> = ({
 
 export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateState }) => {
   const heart = state.theme.heart;
-  const [pickerTab, setPickerTab] = useState<'grid' | 'sliders'>('grid');
+  const [pickerTab, setPickerTab] = useState<'grid' | 'spectrum' | 'sliders'>('grid');
   const [gradStop, setGradStop] = useState<'from' | 'to'>('from');
+  const [hue, setHue] = useState(0);
+  const [lightness, setLightness] = useState(55);
 
   const activeRgb: RGB =
     heart.mode === 'solid' ? heart.solid : gradStop === 'from' ? heart.from : heart.to;
 
-  const applyRgb = (rgb: RGB) => {
+  const applyRgb = (rgb: RGB, recordRecent: boolean) => {
     updateState((p) => {
       const nextHeart =
         p.theme.heart.mode === 'solid'
@@ -564,15 +624,24 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
         theme: {
           ...p.theme,
           heart: nextHeart,
-          recentColors: exists ? p.theme.recentColors : [rgb, ...p.theme.recentColors].slice(0, 8),
+          recentColors:
+            recordRecent && !exists
+              ? [rgb, ...p.theme.recentColors].slice(0, 8)
+              : p.theme.recentColors,
         },
       };
     });
   };
 
+  const swatchRows: RGB[][] = [
+    HEART_GRID_COLORS.slice(0, 4),
+    HEART_GRID_COLORS.slice(4, 8),
+    HEART_GRID_COLORS.slice(8, 12),
+  ];
+
   return (
     <View style={s.gap12}>
-      <View style={{ alignItems: 'center', paddingVertical: 8 }}>
+      <View style={{ alignItems: 'center', paddingVertical: 6 }}>
         <HeartIcon heart={heart} size={46} />
       </View>
 
@@ -626,32 +695,77 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
       )}
 
       <View style={s.rowCenter}>
-        {(['grid', 'sliders'] as const).map((tb) => (
+        {(['grid', 'spectrum', 'sliders'] as const).map((tb) => (
           <TouchableOpacity
             key={tb}
             style={[s.pill, pickerTab === tb && s.pillActive]}
             onPress={() => setPickerTab(tb)}
           >
             <Text style={[s.pillText, pickerTab === tb && s.pillTextActive]}>
-              {tb === 'grid' ? tr('grid') : tr('sliders')}
+              {tb === 'grid' ? tr('grid') : tb === 'spectrum' ? tr('spectrum') : tr('sliders')}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
       {pickerTab === 'grid' ? (
-        <View style={localStyles.swatchGrid}>
-          {HEART_GRID_COLORS.map((c, i) => (
-            <TouchableOpacity
-              key={i}
-              style={[
-                localStyles.swatchBox,
-                { backgroundColor: rgbToCss(c) },
-                activeRgb.r === c.r && activeRgb.g === c.g && activeRgb.b === c.b && localStyles.colorSwatchActive,
-              ]}
-              onPress={() => applyRgb(c)}
-            />
+        <View style={s.gap10}>
+          {swatchRows.map((row, rIdx) => (
+            <View key={rIdx} style={localStyles.swatchRow}>
+              {row.map((c, cIdx) => (
+                <TouchableOpacity
+                  key={cIdx}
+                  style={[
+                    localStyles.swatchBox,
+                    { backgroundColor: rgbToCss(c) },
+                    activeRgb.r === c.r && activeRgb.g === c.g && activeRgb.b === c.b && localStyles.colorSwatchActive,
+                  ]}
+                  onPress={() => applyRgb(c, true)}
+                />
+              ))}
+            </View>
           ))}
+        </View>
+      ) : pickerTab === 'spectrum' ? (
+        <View style={s.whiteCardPad}>
+          <View style={localStyles.spectrumStrip}>
+            {[0, 30, 60, 100, 140, 180, 210, 250, 290, 330].map((hVal) => (
+              <TouchableOpacity
+                key={hVal}
+                style={[localStyles.spectrumCell, { backgroundColor: rgbToCss(hslToRgb(hVal, 82, lightness)) }]}
+                onPress={() => {
+                  setHue(hVal);
+                  applyRgb(hslToRgb(hVal, 82, lightness), true);
+                }}
+              />
+            ))}
+          </View>
+          <SingleSlider
+            label={tr('hueLabel')}
+            valueText={`${hue}°`}
+            min={0}
+            max={359}
+            value={hue}
+            trackFillColor={rgbToCss(hslToRgb(hue, 82, lightness))}
+            onChange={(hVal) => {
+              setHue(hVal);
+              applyRgb(hslToRgb(hVal, 82, lightness), false);
+            }}
+            onChangeEnd={(hVal) => applyRgb(hslToRgb(hVal, 82, lightness), true)}
+          />
+          <SingleSlider
+            label={tr('lightnessLabel')}
+            valueText={`${lightness}%`}
+            min={20}
+            max={85}
+            value={lightness}
+            trackFillColor={rgbToCss(hslToRgb(hue, 82, lightness))}
+            onChange={(lVal) => {
+              setLightness(lVal);
+              applyRgb(hslToRgb(hue, 82, lVal), false);
+            }}
+            onChangeEnd={(lVal) => applyRgb(hslToRgb(hue, 82, lVal), true)}
+          />
         </View>
       ) : (
         <View style={s.whiteCardPad}>
@@ -661,7 +775,8 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
             max={255}
             value={activeRgb.r}
             trackFillColor="#E24B4A"
-            onChange={(r) => applyRgb({ ...activeRgb, r })}
+            onChange={(r) => applyRgb({ ...activeRgb, r }, false)}
+            onChangeEnd={(r) => applyRgb({ ...activeRgb, r }, true)}
           />
           <SingleSlider
             label="G"
@@ -669,7 +784,8 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
             max={255}
             value={activeRgb.g}
             trackFillColor="#356A5C"
-            onChange={(g) => applyRgb({ ...activeRgb, g })}
+            onChange={(g) => applyRgb({ ...activeRgb, g }, false)}
+            onChangeEnd={(g) => applyRgb({ ...activeRgb, g }, true)}
           />
           <SingleSlider
             label="B"
@@ -677,7 +793,8 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
             max={255}
             value={activeRgb.b}
             trackFillColor="#3B82F6"
-            onChange={(b) => applyRgb({ ...activeRgb, b })}
+            onChange={(b) => applyRgb({ ...activeRgb, b }, false)}
+            onChangeEnd={(b) => applyRgb({ ...activeRgb, b }, true)}
           />
         </View>
       )}
@@ -690,7 +807,7 @@ export const HeartColorSheet: React.FC<SheetCommonProps> = ({ state, tr, updateS
               <TouchableOpacity
                 key={idx}
                 style={[localStyles.colorSwatchSm, { backgroundColor: rgbToCss(c) }]}
-                onPress={() => applyRgb(c)}
+                onPress={() => applyRgb(c, false)}
               />
             ))}
           </View>
@@ -729,14 +846,23 @@ const localStyles = StyleSheet.create({
     borderWidth: 2.5,
     borderColor: '#1A1A1A',
   },
-  swatchGrid: {
+  swatchRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 10,
   },
   swatchBox: {
-    width: '22%',
-    aspectRatio: 1.5,
+    flex: 1,
+    height: 44,
     borderRadius: 12,
+  },
+  spectrumStrip: {
+    flexDirection: 'row',
+    height: 36,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  spectrumCell: {
+    flex: 1,
+    height: 36,
   },
 });
