@@ -77,6 +77,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
+            -quiet \
             build
       - name: Package Payload into Unsigned .ipa
         working-directory: ios

@@ -607,13 +607,13 @@ module.exports = function withDemov1Native(config) {
     const appName = mod.modRequest.projectName || 'demov1';
     const mainTarget = project.getFirstTarget();
 
-    // Add Swift/ObjC bridge files to main app target (bare filenames relative to appGroup's path)
+    // Add Swift/ObjC bridge files to main app target (Expo's main app group has no 'path', so prefix with appName)
     const appGroupKey = project.findPBXGroupKey({ name: appName }) || project.getFirstProject().firstProject.mainGroup;
-    if (!project.hasFile('Demov1WidgetBridge.swift')) {
-      project.addSourceFile('Demov1WidgetBridge.swift', { target: mainTarget.uuid }, appGroupKey);
+    if (!project.hasFile(`${appName}/Demov1WidgetBridge.swift`)) {
+      project.addSourceFile(`${appName}/Demov1WidgetBridge.swift`, { target: mainTarget.uuid }, appGroupKey);
     }
-    if (!project.hasFile('Demov1WidgetBridge.m')) {
-      project.addSourceFile('Demov1WidgetBridge.m', { target: mainTarget.uuid }, appGroupKey);
+    if (!project.hasFile(`${appName}/Demov1WidgetBridge.m`)) {
+      project.addSourceFile(`${appName}/Demov1WidgetBridge.m`, { target: mainTarget.uuid }, appGroupKey);
     }
 
     // Add Demov1Widget WidgetKit app_extension target once
