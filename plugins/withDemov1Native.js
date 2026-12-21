@@ -607,13 +607,13 @@ module.exports = function withDemov1Native(config) {
     const appName = mod.modRequest.projectName || 'demov1';
     const mainTarget = project.getFirstTarget();
 
-    // Add Swift/ObjC bridge files to main app target
+    // Add Swift/ObjC bridge files to main app target (bare filenames relative to appGroup's path)
     const appGroupKey = project.findPBXGroupKey({ name: appName }) || project.getFirstProject().firstProject.mainGroup;
-    if (!project.hasFile(`${appName}/Demov1WidgetBridge.swift`)) {
-      project.addSourceFile(`${appName}/Demov1WidgetBridge.swift`, { target: mainTarget.uuid }, appGroupKey);
+    if (!project.hasFile('Demov1WidgetBridge.swift')) {
+      project.addSourceFile('Demov1WidgetBridge.swift', { target: mainTarget.uuid }, appGroupKey);
     }
-    if (!project.hasFile(`${appName}/Demov1WidgetBridge.m`)) {
-      project.addSourceFile(`${appName}/Demov1WidgetBridge.m`, { target: mainTarget.uuid }, appGroupKey);
+    if (!project.hasFile('Demov1WidgetBridge.m')) {
+      project.addSourceFile('Demov1WidgetBridge.m', { target: mainTarget.uuid }, appGroupKey);
     }
 
     // Add Demov1Widget WidgetKit app_extension target once
@@ -629,14 +629,16 @@ module.exports = function withDemov1Native(config) {
       project.addToPbxGroup(widgetGroup.uuid, rootGroupKey);
 
       project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', widgetTarget.uuid);
-      project.addSourceFile('Demov1Widget/Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
+      // Bare filename relative to widgetGroup (whose path is already 'Demov1Widget')
+      project.addSourceFile('Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
       project.addBuildPhase(['WidgetKit.framework', 'SwiftUI.framework'], 'PBXFrameworksBuildPhase', 'Frameworks', widgetTarget.uuid);
       project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', widgetTarget.uuid);
 
       const configs = project.pbxXCBuildConfigurationSection();
       for (const key of Object.keys(configs)) {
         const cfg = configs[key];
-        if (cfg && cfg.buildSettings && cfg.buildSettings.PRODUCT_BUNDLE_IDENTIFIER === '"com.demov1.app.widget"') {
+        const bid = String(cfg?.buildSettings?.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/"/g, '');
+        if (bid === 'com.demov1.app.widget') {
           cfg.buildSettings.SWIFT_VERSION = '5.0';
           cfg.buildSettings.IPHONEOS_DEPLOYMENT_TARGET = '16.0';
           cfg.buildSettings.TARGETED_DEVICE_FAMILY = '"1,2"';
