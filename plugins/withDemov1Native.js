@@ -1,4 +1,4 @@
-// Expo Config Plugin: Configures iOS App Group, Kotlin 1.9.25, and real Android AppWidgetProvider + Native Bridge
+// Expo Config Plugin: Configures iOS App Group, Kotlin 1.9.25, and Interactive Photo/Audio Widgets for Android & iOS
 const fs = require('fs');
 const path = require('path');
 const {
@@ -13,48 +13,140 @@ const {
 } = require('@expo/config-plugins');
 
 const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:padding="14dp"
     android:background="@drawable/demov1_widget_bg">
 
-    <TextView
-        android:id="@+id/widget_title"
+    <ImageView
+        android:id="@+id/widget_bg_image"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="demov1"
-        android:textColor="#1A1A1A"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:maxLines="1"
-        android:ellipsize="end" />
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/widget_subtitle"
+    <View
+        android:id="@+id/widget_bg_scrim"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="Today"
-        android:textColor="#818B82"
-        android:textSize="11sp"
-        android:maxLines="1"
-        android:ellipsize="end" />
+        android:layout_height="match_parent"
+        android:background="#78FFFFFF"
+        android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/widget_body"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="• Open demov1 to plan your day"
-        android:textColor="#333333"
-        android:textSize="12sp"
-        android:lineSpacingExtra="3dp"
-        android:maxLines="5"
-        android:ellipsize="end" />
-</LinearLayout>
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="13dp">
+
+        <LinearLayout
+            android:id="@+id/widget_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="demov1"
+                android:textColor="#1A1A1A"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/widget_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Today"
+                android:textColor="#5F5E5A"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_focus_body"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:text="25:00"
+            android:textColor="#1A1A1A"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/widget_empty_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="No tasks"
+            android:textColor="#5F5E5A"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/widget_tasks_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_task_0"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
+                android:textColor="#1A1A1A"
+                android:textSize="12.5sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/widget_task_1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
+                android:textColor="#1A1A1A"
+                android:textSize="12.5sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/widget_task_2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
+                android:textColor="#1A1A1A"
+                android:textSize="12.5sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/widget_task_3"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
+                android:textColor="#1A1A1A"
+                android:textSize="12.5sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
 `;
 
 const WIDGET_BG_XML = `<?xml version="1.0" encoding="utf-8"?>
@@ -72,6 +164,7 @@ const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/demov1_widget"
+    android:previewImage="@mipmap/ic_launcher"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />
 `;
@@ -84,11 +177,29 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import android.widget.RemoteViews
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class Demov1WidgetProvider : AppWidgetProvider() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_TOGGLE_TASK) {
+            val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
+            handleTaskToggle(context, taskId)
+        }
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -102,6 +213,139 @@ class Demov1WidgetProvider : AppWidgetProvider() {
     companion object {
         const val PREFS_NAME = "demov1_widget_prefs"
         const val KEY_SNAPSHOT = "snapshot_json"
+        const val KEY_PENDING_TOGGLES = "pending_toggles_json"
+        const val ACTION_TOGGLE_TASK = "com.demov1.app.ACTION_TOGGLE_TASK"
+        const val EXTRA_TASK_ID = "extra_task_id"
+
+        private var activePlayer: MediaPlayer? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private var stopRunnable: Runnable? = null
+
+        private fun stopPlayer() {
+            stopRunnable?.let { mainHandler.removeCallbacks(it) }
+            stopRunnable = null
+            try {
+                activePlayer?.stop()
+                activePlayer?.release()
+            } catch (_: Exception) {}
+            activePlayer = null
+        }
+
+        private fun playTaskSound(
+            context: Context,
+            soundId: String,
+            customUri: String?,
+            startSec: Double,
+            endSec: Double
+        ) {
+            if (soundId == "silent") return
+            stopPlayer()
+            try {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
+                if (soundId == "custom" && !customUri.isNullOrEmpty() && File(customUri).exists()) {
+                    val mp = MediaPlayer()
+                    mp.setAudioAttributes(attrs)
+                    mp.setDataSource(customUri)
+                    mp.prepare()
+                    val sMs = (startSec.coerceAtLeast(0.0) * 1000).toInt()
+                    val eMs = (endSec.coerceAtLeast(startSec + 0.3) * 1000).toInt()
+                    if (sMs > 0 && sMs < mp.duration) mp.seekTo(sMs)
+                    mp.setOnCompletionListener { stopPlayer() }
+                    mp.start()
+                    activePlayer = mp
+                    val durMs = (eMs - sMs).coerceIn(300, 30000).toLong()
+                    val r = Runnable { stopPlayer() }
+                    stopRunnable = r
+                    mainHandler.postDelayed(r, durMs)
+                    return
+                }
+
+                val resId = when (soundId) {
+                    "soft" -> R.raw.demov1_soft
+                    "celebrate" -> R.raw.demov1_celebrate
+                    else -> R.raw.demov1_chime
+                }
+                val mp = MediaPlayer.create(context.applicationContext, resId) ?: return
+                mp.setOnCompletionListener { stopPlayer() }
+                mp.start()
+                activePlayer = mp
+            } catch (_: Exception) {
+                stopPlayer()
+            }
+        }
+
+        private fun handleTaskToggle(context: Context, taskId: String) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return
+            try {
+                val obj = JSONObject(raw)
+                val todayKey = obj.optString("todayKey", "")
+                val arr = obj.optJSONArray("topTasks") ?: return
+                var toggledToDone = false
+                var soundId = "chime"
+                var customUri: String? = null
+                var startSec = 0.0
+                var endSec = 5.0
+                var openCount = 0
+
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    var done = item.optBoolean("done", false)
+                    if (item.optString("id") == taskId) {
+                        done = !done
+                        item.put("done", done)
+                        toggledToDone = done
+                        soundId = item.optString("soundId", "chime")
+                        customUri = if (item.isNull("customSoundUri")) null else item.optString("customSoundUri", "")
+                        startSec = item.optDouble("startSec", 0.0)
+                        endSec = item.optDouble("endSec", 5.0)
+                    }
+                    if (!done) openCount++
+                }
+                obj.put("todayOpenCount", openCount)
+
+                val pendingRaw = prefs.getString(KEY_PENDING_TOGGLES, "[]") ?: "[]"
+                val pendingArr = try { JSONArray(pendingRaw) } catch (_: Exception) { JSONArray() }
+                val rec = JSONObject()
+                rec.put("taskId", taskId)
+                rec.put("dateKey", todayKey)
+                rec.put("done", toggledToDone)
+                pendingArr.put(rec)
+
+                prefs.edit()
+                    .putString(KEY_SNAPSHOT, obj.toString())
+                    .putString(KEY_PENDING_TOGGLES, pendingArr.toString())
+                    .apply()
+
+                updateAllWidgets(context)
+
+                if (toggledToDone) {
+                    playTaskSound(context, soundId, customUri, startSec, endSec)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        private fun decodeSampledBitmap(filePath: String, reqSize: Int = 512): Bitmap? {
+            return try {
+                val f = File(filePath)
+                if (!f.exists()) return null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(filePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > reqSize || bounds.outHeight / sample > reqSize) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeFile(filePath, opts)
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         fun updateAllWidgets(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -115,11 +359,20 @@ class Demov1WidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.demov1_widget)
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val raw = prefs.getString(KEY_SNAPSHOT, null)
+            val taskViewIds = intArrayOf(R.id.widget_task_0, R.id.widget_task_1, R.id.widget_task_2, R.id.widget_task_3)
 
             var title = "demov1"
-            var subtitle = "0 tasks"
-            var body = "• Tap to open demov1"
+            var subtitle = "0"
             var bgHex = "#FFFFFF"
+            var hasPhotoBg = false
+            var isFocus = false
+
+            for (vid in taskViewIds) views.setViewVisibility(vid, View.GONE)
+            views.setViewVisibility(R.id.widget_focus_body, View.GONE)
+            views.setViewVisibility(R.id.widget_empty_text, View.GONE)
+            views.setViewVisibility(R.id.widget_tasks_container, View.GONE)
+            views.setViewVisibility(R.id.widget_bg_image, View.GONE)
+            views.setViewVisibility(R.id.widget_bg_scrim, View.GONE)
 
             if (raw != null) {
                 try {
@@ -129,6 +382,19 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     val focusMin = obj.optInt("todayFocusMin", 0)
                     val pomoMin = obj.optInt("pomodoroMin", 25)
                     bgHex = obj.optString("desktopBg", "#FFFFFF")
+                    val bgMode = obj.optString("desktopBgMode", "color")
+                    val bgImgPath = if (obj.isNull("desktopBgImagePath")) null else obj.optString("desktopBgImagePath", "")
+
+                    if (bgMode == "image" && !bgImgPath.isNullOrEmpty()) {
+                        val bmp = decodeSampledBitmap(bgImgPath, 512)
+                        if (bmp != null) {
+                            views.setImageViewBitmap(R.id.widget_bg_image, bmp)
+                            views.setViewVisibility(R.id.widget_bg_image, View.VISIBLE)
+                            views.setViewVisibility(R.id.widget_bg_scrim, View.VISIBLE)
+                            hasPhotoBg = true
+                        }
+                    }
+
                     val lblTodo = obj.optString("labelTodo", "Todo")
                     val lblFocus = obj.optString("labelFocus", "Focus")
                     val lblOpen = obj.optString("labelOpen", "Open")
@@ -139,43 +405,66 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     val lblEmpty = obj.optString("labelEmpty", "No tasks")
 
                     if (kind == "focus") {
+                        isFocus = true
                         title = "demov1 · \${lblFocus}"
                         subtitle = "\${lblToday} \${focusMin}\${lblMin} · \${lblStreak} \${streak}\${lblDays}"
-                        body = String.format("%02d:00", pomoMin)
+                        views.setTextViewText(R.id.widget_focus_body, String.format("%02d:00", pomoMin))
+                        views.setViewVisibility(R.id.widget_focus_body, View.VISIBLE)
                     } else {
                         val openCount = obj.optInt("todayOpenCount", 0)
                         title = "demov1 · \${lblTodo}"
                         subtitle = "\${lblOpen} \${openCount} · \${lblStreak} \${streak}\${lblDays}"
-                        body = lblEmpty
                         val arr = obj.optJSONArray("topTasks")
-                        if (arr != null && arr.length() > 0) {
-                            val lines = mutableListOf<String>()
-                            for (i in 0 until arr.length()) {
+                        if (arr == null || arr.length() == 0) {
+                            views.setTextViewText(R.id.widget_empty_text, lblEmpty)
+                            views.setViewVisibility(R.id.widget_empty_text, View.VISIBLE)
+                        } else {
+                            views.setViewVisibility(R.id.widget_tasks_container, View.VISIBLE)
+                            val count = minOf(arr.length(), taskViewIds.size)
+                            for (i in 0 until count) {
                                 val item = arr.optJSONObject(i) ?: continue
+                                val tid = item.optString("id", "")
+                                val tTitle = item.optString("title", "")
                                 val done = item.optBoolean("done", false)
-                                val t = item.optString("title", "")
-                                if (t.isNotEmpty()) {
-                                    lines.add((if (done) "✓ " else "• ") + t)
+                                val rowId = taskViewIds[i]
+                                views.setTextViewText(rowId, (if (done) "✓ " else "○ ") + tTitle)
+                                views.setViewVisibility(rowId, View.VISIBLE)
+
+                                val toggleIntent = Intent(context, Demov1WidgetProvider::class.java).apply {
+                                    action = ACTION_TOGGLE_TASK
+                                    putExtra(EXTRA_TASK_ID, tid)
                                 }
+                                val pi = PendingIntent.getBroadcast(
+                                    context,
+                                    appWidgetId * 10 + i + 1,
+                                    toggleIntent,
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                                )
+                                views.setOnClickPendingIntent(rowId, pi)
                             }
-                            if (lines.isNotEmpty()) body = lines.joinToString("\\n")
                         }
                     }
                 } catch (_: Exception) {
                 }
             }
 
-            val isDark = bgHex.equals("#1A1A1A", ignoreCase = true)
-            try {
-                views.setInt(R.id.widget_root, "setBackgroundColor", Color.parseColor(bgHex))
-            } catch (_: Exception) {
+            val isDark = !hasPhotoBg && bgHex.equals("#1A1A1A", ignoreCase = true)
+            if (!hasPhotoBg) {
+                try {
+                    views.setInt(R.id.widget_root, "setBackgroundColor", Color.parseColor(bgHex))
+                } catch (_: Exception) {}
             }
-            views.setTextColor(R.id.widget_title, Color.parseColor(if (isDark) "#FFFFFF" else "#1A1A1A"))
-            views.setTextColor(R.id.widget_subtitle, Color.parseColor(if (isDark) "#A3A3A3" else "#818B82"))
-            views.setTextColor(R.id.widget_body, Color.parseColor(if (isDark) "#EAEAEA" else "#333333"))
+            val fgMain = Color.parseColor(if (isDark) "#FFFFFF" else "#1A1A1A")
+            val fgSub = Color.parseColor(if (isDark) "#A3A3A3" else "#5F5E5A")
+            views.setTextColor(R.id.widget_title, fgMain)
+            views.setTextColor(R.id.widget_subtitle, fgSub)
+            views.setTextColor(R.id.widget_focus_body, fgMain)
+            views.setTextColor(R.id.widget_empty_text, fgSub)
+            for (vid in taskViewIds) {
+                views.setTextColor(vid, fgMain)
+            }
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_subtitle, subtitle)
-            views.setTextViewText(R.id.widget_body, body)
 
             val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             if (launchIntent != null) {
@@ -185,7 +474,10 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     launchIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                views.setOnClickPendingIntent(R.id.widget_root, pending)
+                views.setOnClickPendingIntent(R.id.widget_header, pending)
+                if (isFocus) {
+                    views.setOnClickPendingIntent(R.id.widget_focus_body, pending)
+                }
             }
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -220,8 +512,33 @@ class Demov1WidgetModule(private val reactContext: ReactApplicationContext) :
             prefs.edit().putString(Demov1WidgetProvider.KEY_SNAPSHOT, snapshotJson).apply()
             Demov1WidgetProvider.updateAllWidgets(reactContext)
             promise.resolve(true)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun syncWidgetBgImage(filePath: String, promise: Promise) {
+        try {
+            Demov1WidgetProvider.updateAllWidgets(reactContext)
+            promise.resolve(true)
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun consumePendingToggles(promise: Promise) {
+        try {
+            val prefs = reactContext.getSharedPreferences(
+                Demov1WidgetProvider.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val pending = prefs.getString(Demov1WidgetProvider.KEY_PENDING_TOGGLES, "[]") ?: "[]"
+            prefs.edit().remove(Demov1WidgetProvider.KEY_PENDING_TOGGLES).apply()
+            promise.resolve(pending)
+        } catch (_: Exception) {
+            promise.resolve("[]")
         }
     }
 
@@ -238,7 +555,7 @@ class Demov1WidgetModule(private val reactContext: ReactApplicationContext) :
                 }
             }
             promise.resolve(false)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             promise.resolve(false)
         }
     }
@@ -306,59 +623,158 @@ const IOS_WIDGET_ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
 
 const IOS_WIDGET_SWIFT = `import WidgetKit
 import SwiftUI
+import AppIntents
+import AVFoundation
 
-struct Demov1WidgetTask: Decodable, Identifiable {
+private let kAppGroupSuite = "group.com.demov1.app"
+private let kSnapshotKey = "snapshot_json"
+private let kPendingTogglesKey = "pending_toggles_json"
+
+struct Demov1WidgetTask: Codable, Identifiable {
     let id: String
     let title: String
+    var done: Bool
+    let soundId: String?
+    let customSoundUri: String?
+    let startSec: Double?
+    let endSec: Double?
+}
+
+struct Demov1Snapshot: Codable {
+    var todayKey: String?
+    var todayOpenCount: Int?
+    var streakDays: Int?
+    var todayFocusMin: Int?
+    var pomodoroMin: Int?
+    var desktopKind: String?
+    var desktopBg: String?
+    var desktopBgMode: String?
+    var desktopBgImagePath: String?
+    var labelTodo: String?
+    var labelFocus: String?
+    var labelOpen: String?
+    var labelStreak: String?
+    var labelDaysUnit: String?
+    var labelToday: String?
+    var labelMinUnit: String?
+    var labelEmpty: String?
+    var topTasks: [Demov1WidgetTask]?
+}
+
+struct PendingWidgetToggle: Codable {
+    let taskId: String
+    let dateKey: String
     let done: Bool
 }
 
-struct Demov1Snapshot: Decodable {
-    let todayOpenCount: Int?
-    let streakDays: Int?
-    let todayFocusMin: Int?
-    let pomodoroMin: Int?
-    let desktopKind: String?
-    let desktopBg: String?
-    let labelTodo: String?
-    let labelFocus: String?
-    let labelOpen: String?
-    let labelStreak: String?
-    let labelDaysUnit: String?
-    let labelToday: String?
-    let labelMinUnit: String?
-    let labelEmpty: String?
-    let topTasks: [Demov1WidgetTask]?
+private var widgetAudioPlayer: AVAudioPlayer?
+
+@available(iOS 17.0, *)
+struct ToggleDemov1TaskIntent: AppIntent {
+    static var title: LocalizedStringResource = "Toggle Task"
+
+    @Parameter(title: "Task ID")
+    var taskId: String
+
+    init() { self.taskId = "" }
+    init(taskId: String) { self.taskId = taskId }
+
+    func perform() async throws -> some IntentResult {
+        guard let defaults = UserDefaults(suiteName: kAppGroupSuite),
+              let raw = defaults.string(forKey: kSnapshotKey),
+              let data = raw.data(using: .utf8),
+              var snap = try? JSONDecoder().decode(Demov1Snapshot.self, from: data),
+              var tasks = snap.topTasks else {
+            return .result()
+        }
+
+        var toggledDone = false
+        var playSoundId = "chime"
+        for i in tasks.indices {
+            if tasks[i].id == taskId {
+                tasks[i].done.toggle()
+                toggledDone = tasks[i].done
+                playSoundId = tasks[i].soundId ?? "chime"
+                break
+            }
+        }
+        snap.topTasks = tasks
+        snap.todayOpenCount = tasks.filter { !$0.done }.count
+
+        if let encoded = try? JSONEncoder().encode(snap), let outStr = String(data: encoded, encoding: .utf8) {
+            defaults.set(outStr, forKey: kSnapshotKey)
+        }
+
+        var pending: [PendingWidgetToggle] = []
+        if let pRaw = defaults.string(forKey: kPendingTogglesKey),
+           let pData = pRaw.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([PendingWidgetToggle].self, from: pData) {
+            pending = decoded
+        }
+        pending.append(PendingWidgetToggle(taskId: taskId, dateKey: snap.todayKey ?? "", done: toggledDone))
+        if let pEnc = try? JSONEncoder().encode(pending), let pStr = String(data: pEnc, encoding: .utf8) {
+            defaults.set(pStr, forKey: kPendingTogglesKey)
+        }
+        defaults.synchronize()
+        WidgetCenter.shared.reloadAllTimelines()
+
+        if toggledDone && playSoundId != "silent" {
+            let resName: String
+            switch playSoundId {
+            case "soft": resName = "soft"
+            case "celebrate": resName = "celebrate"
+            default: resName = "chime"
+            }
+            if let url = Bundle.main.url(forResource: resName, withExtension: "wav") {
+                try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+                try? AVAudioSession.sharedInstance().setActive(true)
+                widgetAudioPlayer = try? AVAudioPlayer(contentsOf: url)
+                widgetAudioPlayer?.play()
+                try? await Task.sleep(nanoseconds: 750_000_000)
+            }
+        }
+        return .result()
+    }
 }
 
 struct Demov1Entry: TimelineEntry {
     let date: Date
     let snapshot: Demov1Snapshot?
+    let bgImage: UIImage?
 }
 
 struct Demov1Provider: TimelineProvider {
-    private let suiteName = "group.com.demov1.app"
-    private let key = "snapshot_json"
-
     private func loadSnapshot() -> Demov1Snapshot? {
-        guard let defaults = UserDefaults(suiteName: suiteName),
-              let raw = defaults.string(forKey: key),
+        guard let defaults = UserDefaults(suiteName: kAppGroupSuite),
+              let raw = defaults.string(forKey: kSnapshotKey),
               let data = raw.data(using: .utf8) else {
             return nil
         }
         return try? JSONDecoder().decode(Demov1Snapshot.self, from: data)
     }
 
+    private func loadBgImage(_ snap: Demov1Snapshot?) -> UIImage? {
+        guard snap?.desktopBgMode == "image",
+              let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: kAppGroupSuite) else {
+            return nil
+        }
+        let imgUrl = container.appendingPathComponent("widget_bg.jpg")
+        guard let data = try? Data(contentsOf: imgUrl) else { return nil }
+        return UIImage(data: data)
+    }
+
     func placeholder(in context: Context) -> Demov1Entry {
-        Demov1Entry(date: Date(), snapshot: nil)
+        Demov1Entry(date: Date(), snapshot: nil, bgImage: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (Demov1Entry) -> Void) {
-        completion(Demov1Entry(date: Date(), snapshot: loadSnapshot()))
+        let s = loadSnapshot()
+        completion(Demov1Entry(date: Date(), snapshot: s, bgImage: loadBgImage(s)))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Demov1Entry>) -> Void) {
-        let entry = Demov1Entry(date: Date(), snapshot: loadSnapshot())
+        let s = loadSnapshot()
+        let entry = Demov1Entry(date: Date(), snapshot: s, bgImage: loadBgImage(s))
         let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
@@ -381,9 +797,10 @@ struct Demov1WidgetView: View {
     var body: some View {
         let snap = entry.snapshot
         let bgHex = snap?.desktopBg ?? "#FFFFFF"
-        let isDark = bgHex.uppercased() == "#1A1A1A"
+        let hasPhoto = entry.bgImage != nil
+        let isDark = !hasPhoto && bgHex.uppercased() == "#1A1A1A"
         let fgPrimary: Color = isDark ? .white : Color(red: 0.1, green: 0.1, blue: 0.1)
-        let fgMuted: Color = isDark ? Color(white: 0.68) : Color(red: 0.5, green: 0.54, blue: 0.51)
+        let fgMuted: Color = isDark ? Color(white: 0.68) : Color(red: 0.37, green: 0.37, blue: 0.35)
         let streak = snap?.streakDays ?? 0
         let focusMin = snap?.todayFocusMin ?? 0
         let openCount = snap?.todayOpenCount ?? 0
@@ -406,7 +823,15 @@ struct Demov1WidgetView: View {
             }
         } else {
             ZStack {
-                colorFromHex(bgHex)
+                if let uiImg = entry.bgImage {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                    Color.white.opacity(0.45)
+                } else {
+                    colorFromHex(bgHex)
+                }
+
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(kind == "focus" ? "demov1 · \\(lblFocus)" : "demov1 · \\(lblTodo)")
@@ -433,12 +858,23 @@ struct Demov1WidgetView: View {
                                 .font(.system(size: 12))
                                 .foregroundColor(fgMuted)
                         } else {
-                            let limit = family == .systemLarge ? 6 : 3
+                            let limit = family == .systemLarge ? 5 : 3
                             ForEach(tasks.prefix(limit)) { item in
-                                Text("\\(item.done ? "✓" : "•") \\(item.title)")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(item.done ? fgMuted : fgPrimary)
-                                    .lineLimit(1)
+                                if #available(iOS 17.0, *) {
+                                    Button(intent: ToggleDemov1TaskIntent(taskId: item.id)) {
+                                        Text("\\(item.done ? "✓" : "○") \\(item.title)")
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundColor(item.done ? fgMuted : fgPrimary)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Text("\\(item.done ? "✓" : "○") \\(item.title)")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundColor(item.done ? fgMuted : fgPrimary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
                         Spacer(minLength: 0)
@@ -476,6 +912,8 @@ import WidgetKit
 
 @objc(Demov1WidgetModule)
 class Demov1WidgetModule: NSObject {
+    private let suiteName = "group.com.demov1.app"
+
     @objc
     static func requiresMainQueueSetup() -> Bool {
         return false
@@ -483,7 +921,7 @@ class Demov1WidgetModule: NSObject {
 
     @objc(syncWidgetData:resolver:rejecter:)
     func syncWidgetData(_ snapshotJson: String, resolver resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
-        if let defaults = UserDefaults(suiteName: "group.com.demov1.app") {
+        if let defaults = UserDefaults(suiteName: suiteName) {
             defaults.set(snapshotJson, forKey: "snapshot_json")
             defaults.synchronize()
         }
@@ -491,6 +929,32 @@ class Demov1WidgetModule: NSObject {
             WidgetCenter.shared.reloadAllTimelines()
         }
         resolve(true)
+    }
+
+    @objc(syncWidgetBgImage:resolver:rejecter:)
+    func syncWidgetBgImage(_ filePath: String, resolver resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            let dst = container.appendingPathComponent("widget_bg.jpg")
+            let src = URL(fileURLWithPath: filePath)
+            try? FileManager.default.removeItem(at: dst)
+            try? FileManager.default.copyItem(at: src, to: dst)
+        }
+        if #available(iOS 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        resolve(true)
+    }
+
+    @objc(consumePendingToggles:rejecter:)
+    func consumePendingToggles(_ resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
+        if let defaults = UserDefaults(suiteName: suiteName) {
+            let pending = defaults.string(forKey: "pending_toggles_json") ?? "[]"
+            defaults.removeObject(forKey: "pending_toggles_json")
+            defaults.synchronize()
+            resolve(pending)
+            return
+        }
+        resolve("[]")
     }
 }
 `;
@@ -500,6 +964,11 @@ const IOS_BRIDGE_OBJC = `#import <React/RCTBridgeModule.h>
 @interface RCT_EXTERN_MODULE(Demov1WidgetModule, NSObject)
 RCT_EXTERN_METHOD(syncWidgetData:(NSString *)snapshotJson
                   resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(syncWidgetBgImage:(NSString *)filePath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(consumePendingToggles:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 @end
 `;
@@ -522,29 +991,30 @@ module.exports = function withDemov1Native(config) {
     if (app) {
       app.$['android:allowBackup'] = 'true';
       app.receiver = app.receiver || [];
-      const exists = app.receiver.some((r) => r.$?.['android:name'] === '.Demov1WidgetProvider');
-      if (!exists) {
-        app.receiver.push({
-          $: {
-            'android:name': '.Demov1WidgetProvider',
-            'android:exported': 'true',
-            'android:label': 'demov1',
+      app.receiver = app.receiver.filter((r) => r.$?.['android:name'] !== '.Demov1WidgetProvider');
+      app.receiver.push({
+        $: {
+          'android:name': '.Demov1WidgetProvider',
+          'android:exported': 'true',
+          'android:label': 'demov1',
+        },
+        'intent-filter': [
+          {
+            action: [
+              { $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } },
+              { $: { 'android:name': 'com.demov1.app.ACTION_TOGGLE_TASK' } },
+            ],
           },
-          'intent-filter': [
-            {
-              action: [{ $: { 'android:name': 'android.appwidget.action.APPWIDGET_UPDATE' } }],
+        ],
+        'meta-data': [
+          {
+            $: {
+              'android:name': 'android.appwidget.provider',
+              'android:resource': '@xml/demov1_widget_info',
             },
-          ],
-          'meta-data': [
-            {
-              $: {
-                'android:name': 'android.appwidget.provider',
-                'android:resource': '@xml/demov1_widget_info',
-              },
-            },
-          ],
-        });
-      }
+          },
+        ],
+      });
     }
     return mod;
   });
@@ -570,12 +1040,14 @@ module.exports = function withDemov1Native(config) {
     'android',
     async (mod) => {
       const root = mod.modRequest.platformProjectRoot;
+      const projRoot = mod.modRequest.projectRoot;
       const javaDir = path.join(root, 'app', 'src', 'main', 'java', 'com', 'demov1', 'app');
       const layoutDir = path.join(root, 'app', 'src', 'main', 'res', 'layout');
       const drawableDir = path.join(root, 'app', 'src', 'main', 'res', 'drawable');
       const xmlDir = path.join(root, 'app', 'src', 'main', 'res', 'xml');
+      const rawDir = path.join(root, 'app', 'src', 'main', 'res', 'raw');
 
-      for (const d of [javaDir, layoutDir, drawableDir, xmlDir]) {
+      for (const d of [javaDir, layoutDir, drawableDir, xmlDir, rawDir]) {
         fs.mkdirSync(d, { recursive: true });
       }
       fs.writeFileSync(path.join(layoutDir, 'demov1_widget.xml'), WIDGET_LAYOUT_XML, 'utf8');
@@ -584,6 +1056,14 @@ module.exports = function withDemov1Native(config) {
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetProvider.kt'), WIDGET_PROVIDER_KT, 'utf8');
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetModule.kt'), WIDGET_MODULE_KT, 'utf8');
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetPackage.kt'), WIDGET_PACKAGE_KT, 'utf8');
+
+      // Copy built-in WAV sounds into res/raw so Android widget can play them directly on task check-off
+      for (const sName of ['chime', 'soft', 'celebrate']) {
+        const srcWav = path.join(projRoot, 'assets', 'sounds', `${sName}.wav`);
+        if (fs.existsSync(srcWav)) {
+          fs.copyFileSync(srcWav, path.join(rawDir, `demov1_${sName}.wav`));
+        }
+      }
       return mod;
     },
   ]);
@@ -605,11 +1085,12 @@ module.exports = function withDemov1Native(config) {
     return mod;
   });
 
-  // iOS WidgetKit Extension files + App Group Swift bridge
+  // iOS WidgetKit Extension files + WAV resources + App Group Swift bridge
   config = withDangerousMod(config, [
     'ios',
     async (mod) => {
       const iosRoot = mod.modRequest.platformProjectRoot;
+      const projRoot = mod.modRequest.projectRoot;
       const appName = mod.modRequest.projectName || 'demov1';
       const widgetDir = path.join(iosRoot, 'Demov1Widget');
       const appDir = path.join(iosRoot, appName);
@@ -622,6 +1103,13 @@ module.exports = function withDemov1Native(config) {
       fs.writeFileSync(path.join(widgetDir, 'Demov1Widget.swift'), IOS_WIDGET_SWIFT, 'utf8');
       fs.writeFileSync(path.join(appDir, 'Demov1WidgetBridge.swift'), IOS_BRIDGE_SWIFT, 'utf8');
       fs.writeFileSync(path.join(appDir, 'Demov1WidgetBridge.m'), IOS_BRIDGE_OBJC, 'utf8');
+
+      for (const sName of ['chime', 'soft', 'celebrate']) {
+        const srcWav = path.join(projRoot, 'assets', 'sounds', `${sName}.wav`);
+        if (fs.existsSync(srcWav)) {
+          fs.copyFileSync(srcWav, path.join(widgetDir, `${sName}.wav`));
+        }
+      }
       return mod;
     },
   ]);
@@ -653,10 +1141,14 @@ module.exports = function withDemov1Native(config) {
       project.addToPbxGroup(widgetGroup.uuid, rootGroupKey);
 
       project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', widgetTarget.uuid);
-      // Bare filename relative to widgetGroup (whose path is already 'Demov1Widget')
       project.addSourceFile('Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
-      project.addBuildPhase(['WidgetKit.framework', 'SwiftUI.framework'], 'PBXFrameworksBuildPhase', 'Frameworks', widgetTarget.uuid);
-      project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', widgetTarget.uuid);
+      project.addBuildPhase(['WidgetKit.framework', 'SwiftUI.framework', 'AVFoundation.framework', 'AppIntents.framework'], 'PBXFrameworksBuildPhase', 'Frameworks', widgetTarget.uuid);
+      project.addBuildPhase(
+        ['Demov1Widget/chime.wav', 'Demov1Widget/soft.wav', 'Demov1Widget/celebrate.wav'],
+        'PBXResourcesBuildPhase',
+        'Resources',
+        widgetTarget.uuid
+      );
 
       const configs = project.pbxXCBuildConfigurationSection();
       for (const key of Object.keys(configs)) {

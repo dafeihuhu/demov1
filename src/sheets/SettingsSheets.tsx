@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { Linking, Platform, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, Keyboard, Linking, Platform, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, createDefaultState, STORE_PRICES } from '../core/engine';
-import { activateProSubscription, normalizeTimeString, requestPinAndroidWidget } from '../bridges/nativeModules';
+import { activateProSubscription, normalizeTimeString, requestPinAndroidWidget, saveWidgetBackgroundImage } from '../bridges/nativeModules';
 import { LANGUAGE_OPTIONS } from '../i18n';
-import { CheckIcon, ChevronRightIcon, TrashIcon } from '../components/Icons';
+import { CheckIcon, ChevronRightIcon, TrashIcon, UploadIcon } from '../components/Icons';
 import { HeartIcon } from '../components/HeartIcon';
 import { sheetStyles as s } from './sheetStyles';
 import { SheetCommonProps } from './types';
@@ -214,10 +215,32 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
   const size = state.widgets.desktopSize;
   const kind = state.widgets.desktopKind;
   const bgColor = state.widgets.desktopBg || WIDGET_COLORS[0];
-  const isDark = bgColor === '#1A1A1A';
+  const bgMode = state.widgets.desktopBgMode || 'color';
+  const bgImage = state.widgets.desktopBgImage || null;
+  const hasPhotoBg = bgMode === 'image' && Boolean(bgImage);
+  const isDark = !hasPhotoBg && bgColor === '#1A1A1A';
 
   const setWidgetField = (patch: Partial<AppState['widgets']>) =>
     updateState((p) => ({ ...p, widgets: { ...p.widgets, ...patch } }));
+
+  const pickWidgetBgImage = async () => {
+    if (!proActive) {
+      setActiveSheet('paywall');
+      return;
+    }
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return;
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+    });
+    if (res.canceled || !res.assets?.[0]?.uri) return;
+    const saved = await saveWidgetBackgroundImage(res.assets[0].uri);
+    if (saved) {
+      setWidgetField({ desktopBgMode: 'image', desktopBgImage: saved });
+      showToast(tr('bgSavedToast'));
+    }
+  };
 
   return (
     <View style={s.gap12}>
@@ -276,9 +299,16 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
                   backgroundColor: bgColor,
                   width: size === 'small' ? 148 : 280,
                   minHeight: size === 'large' ? 220 : 136,
+                  overflow: 'hidden',
                 },
               ]}
             >
+              {hasPhotoBg && bgImage && (
+                <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                  <Image source={{ uri: bgImage }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                  <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.45)' }]} />
+                </View>
+              )}
               <View style={s.rowBetween}>
                 <View style={s.rowCenter}>
                   <HeartIcon heart={state.theme.heart} size={16} />
@@ -286,7 +316,7 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
                     {kind === 'habits' ? tr('tabTodo') : tr('tabFocus')}
                   </Text>
                 </View>
-                <Text style={{ fontSize: 11, color: isDark ? '#A3A3A3' : '#818B82' }}>demov1</Text>
+                <Text style={{ fontSize: 11, color: isDark ? '#A3A3A3' : '#5F5E5A' }}>demov1</Text>
               </View>
 
               {kind === 'habits' ? (
@@ -294,14 +324,14 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
                   {state.tasks.slice(0, size === 'large' ? 5 : 2).map((tk) => (
                     <Text
                       key={tk.id}
-                      style={{ fontSize: 13, color: isDark ? '#EAEAEA' : '#333333' }}
+                      style={{ fontSize: 13, color: isDark ? '#EAEAEA' : '#1A1A1A', fontWeight: '500' }}
                       numberOfLines={1}
                     >
-                      • {tk.title}
+                      ○ {tk.title}
                     </Text>
                   ))}
                   {state.tasks.length === 0 && (
-                    <Text style={{ fontSize: 12, color: '#818B82' }}>{tr('noTasks')}</Text>
+                    <Text style={{ fontSize: 12, color: '#5F5E5A' }}>{tr('noTasks')}</Text>
                   )}
                 </View>
               ) : (
@@ -309,7 +339,7 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
                   <Text style={{ fontSize: 32, fontWeight: '700', color: isDark ? '#FFF' : '#1A1A1A' }}>
                     {String(state.focus.pomodoroMin).padStart(2, '0')}:00
                   </Text>
-                  <Text style={{ fontSize: 12, color: isDark ? '#A3A3A3' : '#818B82' }}>
+                  <Text style={{ fontSize: 12, color: isDark ? '#A3A3A3' : '#5F5E5A' }}>
                     {tr('todayShort')} {state.focus.todayFocusMin}
                     {tr('minUnit')}
                   </Text>
@@ -326,11 +356,36 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
                 style={[
                   localStyles.colorDot,
                   { backgroundColor: c },
-                  bgColor === c && { borderWidth: 2.5, borderColor: '#356A5C' },
+                  !hasPhotoBg && bgColor === c && { borderWidth: 2.5, borderColor: '#356A5C' },
                 ]}
-                onPress={() => setWidgetField({ desktopBg: c })}
+                onPress={() => setWidgetField({ desktopBgMode: 'color', desktopBg: c })}
               />
             ))}
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity
+              style={[s.secondaryBtn, { flex: 1, flexDirection: 'row', gap: 6 }]}
+              onPress={pickWidgetBgImage}
+            >
+              <UploadIcon size={15} color="#1A1A1A" />
+              <Text style={s.secondaryBtnText} numberOfLines={1}>
+                {tr('widgetBgImageBtn')}
+              </Text>
+            </TouchableOpacity>
+            {hasPhotoBg && (
+              <TouchableOpacity
+                style={s.secondaryBtn}
+                onPress={() => {
+                  setWidgetField({ desktopBgMode: 'color', desktopBgImage: null });
+                  showToast(tr('bgResetToast'));
+                }}
+              >
+                <Text style={[s.secondaryBtnText, { color: '#E24B4A' }]}>
+                  {tr('widgetClearBgBtn')}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           {Platform.OS === 'android' ? (
@@ -456,18 +511,22 @@ export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
       ))}
       <TouchableOpacity
         style={[s.settingRow, s.settingRowLast]}
-        onPress={() =>
+        onPress={() => {
+          Keyboard.dismiss();
           updateState((p) => ({
             ...p,
             dailyReminder: {
               ...p.dailyReminder,
               items: [
-                ...p.dailyReminder.items,
+                ...p.dailyReminder.items.map((it) => ({
+                  ...it,
+                  time: normalizeTimeString(it.time) || '09:00',
+                })),
                 { id: 'rem-' + Date.now(), text: tr('reminderDefaultMsg'), time: '20:00' },
               ],
             },
-          }))
-        }
+          }));
+        }}
       >
         <Text style={[s.settingLabel, { color: '#356A5C' }]}>{tr('addReminder')}</Text>
       </TouchableOpacity>

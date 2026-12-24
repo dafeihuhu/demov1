@@ -26,6 +26,7 @@ export interface TaskItem {
   repeatCustom?: RepeatCustom | null;
   status: 'open' | 'completed';
   completedDate?: string;
+  excludedDates?: string[];
   sound: string;
   streak: number;
   subtasks: Array<{ title: string; done: boolean }>;
@@ -127,6 +128,8 @@ export interface AppState {
     desktopKind: 'habits' | 'focus';
     desktopSize: 'small' | 'medium' | 'large';
     desktopBg: string;
+    desktopBgMode?: 'color' | 'image';
+    desktopBgImage?: string | null;
     directCheck: boolean;
     keepCompleted: boolean;
   };
@@ -328,6 +331,8 @@ export function createDefaultState(todayKey: string = formatDateKey()): AppState
       desktopKind: 'habits',
       desktopSize: 'medium',
       desktopBg: '#FFFFFF',
+      desktopBgMode: 'color',
+      desktopBgImage: null,
       directCheck: true,
       keepCompleted: true,
     },
@@ -385,6 +390,7 @@ export function resolveTaskSound(state: AppState, task: TaskItem): string {
 // V9/V10/FINAL: Recurring Task Date Matching Engine
 export function doesTaskOccurOnDate(task: TaskItem, dateKey: string, todayKey: string = formatDateKey()): boolean {
   if (!dateKey) return false;
+  if (task.excludedDates && task.excludedDates.includes(dateKey)) return false;
   if (!task.repeat || task.repeat === 'none') {
     return task.dueDate === dateKey;
   }

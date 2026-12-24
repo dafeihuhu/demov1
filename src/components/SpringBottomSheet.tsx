@@ -4,6 +4,7 @@ import {
   Animated,
   BackHandler,
   Dimensions,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -88,7 +89,13 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
         style={styles.root}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => {
+            Keyboard.dismiss();
+            onClose();
+          }}
+        >
           <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]} />
         </Pressable>
 
@@ -101,21 +108,31 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
             },
           ]}
         >
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <View style={{ width: 32 }} />
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-            <TouchableOpacity style={styles.closeBtn} onPress={onClose} hitSlop={8}>
-              <CloseIcon size={16} color="#1A1A1A" />
-            </TouchableOpacity>
-          </View>
+          <Pressable onPress={() => Keyboard.dismiss()}>
+            <View style={styles.handle} />
+            <View style={styles.header}>
+              <View style={{ width: 32 }} />
+              <Text style={styles.title} numberOfLines={1}>
+                {title}
+              </Text>
+              <TouchableOpacity
+                style={styles.closeBtn}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onClose();
+                }}
+                hitSlop={8}
+              >
+                <CloseIcon size={16} color="#1A1A1A" />
+              </TouchableOpacity>
+            </View>
+          </Pressable>
           <ScrollView
             style={styles.body}
             contentContainerStyle={styles.bodyContent}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
           >
             {children}
           </ScrollView>

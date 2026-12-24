@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { canCreateOpenTask, RepeatMode, RGB } from '../core/engine';
+import { Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { canCreateOpenTask, isTaskCompletedOnDate, RepeatMode, RGB } from '../core/engine';
 import { t } from '../i18n';
 
 const rgbToCss = (c: RGB) => `rgb(${c.r}, ${c.g}, ${c.b})`;
@@ -85,6 +85,7 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
   onSaveTask,
   onDeleteTask,
   onOpenSoundManager,
+  openTimeModal,
   playSoundById,
   showToast,
 }) => {
@@ -155,13 +156,18 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
         </View>
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={s.fieldLabel}>{tr('timeOpt')}</Text>
-          <TextInput
-            style={s.fieldInput}
-            placeholder="09:00"
-            value={draft.time}
-            onChangeText={(v) => setDraft((p) => ({ ...p, time: v }))}
-            onBlur={() => setDraft((p) => ({ ...p, time: normalizeTimeStr(p.time) }))}
-          />
+          <TouchableOpacity
+            style={[s.fieldInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
+            onPress={() => {
+              Keyboard.dismiss();
+              openTimeModal(draft.time, (hhmm) => setDraft((p) => ({ ...p, time: hhmm })));
+            }}
+          >
+            <Text style={{ fontSize: 14, color: '#1A1A1A', fontVariant: ['tabular-nums'] }}>
+              {draft.time || '--:--'}
+            </Text>
+            <Text style={{ fontSize: 12, color: '#818B82' }}>▾</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -321,7 +327,13 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
             <Text style={s.dangerBtnText}>{tr('delete')}</Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity style={[s.primaryBtn, { flex: 1 }]} onPress={onSaveTask}>
+        <TouchableOpacity
+          style={[s.primaryBtn, { flex: 1 }]}
+          onPress={() => {
+            Keyboard.dismiss();
+            onSaveTask();
+          }}
+        >
           <Text style={s.primaryBtnText}>{tr('saveTaskBtn')}</Text>
         </TouchableOpacity>
       </View>
@@ -428,6 +440,7 @@ export const ListSelectorSheet: React.FC<SheetCommonProps> = ({
 };
 
 export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
+  todayKey,
   tr,
   updateState,
   setActiveSheet,
@@ -446,13 +459,21 @@ export const TodoMoreSheet: React.FC<SheetCommonProps> = ({
       style={[s.settingRow, s.settingRowLast]}
       onPress={() => {
         updateState((p) => {
-          const keptTasks = p.tasks.filter(
-            (tk) => !(tk.status === 'completed' && (!tk.repeat || tk.repeat === 'none')),
-          );
-          const keptIds = new Set(keptTasks.map((tk) => tk.id));
+          const nextTasks = p.tasks
+            .filter((tk) => !(tk.status === 'completed' && (!tk.repeat || tk.repeat === 'none')))
+            .map((tk) => {
+              if (tk.repeat && tk.repeat !== 'none' && isTaskCompletedOnDate(p, tk, todayKey)) {
+                const prevEx = tk.excludedDates || [];
+                return prevEx.includes(todayKey)
+                  ? tk
+                  : { ...tk, excludedDates: [...prevEx, todayKey] };
+              }
+              return tk;
+            });
+          const keptIds = new Set(nextTasks.map((tk) => tk.id));
           return {
             ...p,
-            tasks: keptTasks,
+            tasks: nextTasks,
             completionEvents: p.completionEvents.filter((ev) => keptIds.has(ev.taskId)),
           };
         });

@@ -41,6 +41,8 @@ import {
 } from './src/core/engine';
 import { formatLocaleDate, LANGUAGE_OPTIONS, t } from './src/i18n';
 import {
+  consumePendingWidgetToggles,
+  playBuiltinSound,
   playTrimmedAudioRange,
   syncDailyReminderNotifications,
   syncOfflineEntitlementAndClock,
@@ -62,6 +64,7 @@ import {
 } from './src/components/Icons';
 import { SpringBottomSheet } from './src/components/SpringBottomSheet';
 import { WheelDurationModal } from './src/components/WheelDurationModal';
+import { WheelTimeModal } from './src/components/WheelTimeModal';
 import {
   ActiveSheetType,
   BgDraft,
@@ -99,6 +102,11 @@ const TODAY_KEY = formatDateKey();
 const YESTERDAY_KEY = offsetDateKey(-1);
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const TAB_ORDER: Array<AppState['tab']> = ['todo', 'focus', 'calendar', 'settings'];
+
+function getCurrentTimeHHMM(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
 
 function sanitizeSoundName(raw: string): string {
   const noQuery = (raw || '').split('?')[0].split('/').pop() || '';
@@ -164,6 +172,12 @@ function AppInner() {
     initial: number;
   }>({ visible: false, target: 'pomodoro', title: '', initial: 25 });
 
+  const [timeModal, setTimeModal] = useState<{
+    visible: boolean;
+    initialTime: string;
+    onConfirm: ((hhmm: string) => void) | null;
+  }>({ visible: false, initialTime: '09:00', onConfirm: null });
+
   const [centerModal, setCenterModal] = useState<
     null | 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe'
   >(null);
@@ -213,6 +227,28 @@ function AppInner() {
     };
   }, []);
 
+  // Apply any task check-offs made directly from Android/iOS home screen widget
+  const applyPendingWidgetToggles = useCallback(async (baseState: AppState): Promise<AppState> => {
+    const toggles = await consumePendingWidgetToggles();
+    if (!toggles.length) return baseState;
+    let cur = baseState;
+    for (const tg of toggles) {
+      const target = cur.tasks.find((tk) => tk.id === tg.taskId);
+      if (!target) continue;
+      const dk = tg.dateKey || TODAY_KEY;
+      const alreadyDone = isTaskCompletedOnDate(cur, target, dk);
+      if (alreadyDone !== tg.done) {
+        const res = toggleTaskCompleteInState(cur, tg.taskId, dk);
+        if (!res.blockedByQuota) {
+          cur = res.nextState;
+        }
+      }
+    }
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cur)).catch(() => {});
+    syncWidgetSnapshot(cur).catch(() => {});
+    return cur;
+  }, []);
+
   // Hydrate persisted state & run offline entitlement/clock integrity check
   useEffect(() => {
     (async () => {
@@ -220,8 +256,9 @@ function AppInner() {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         const base = raw ? { ...createDefaultState(TODAY_KEY), ...JSON.parse(raw) } : createDefaultState(TODAY_KEY);
         const verified = await syncOfflineEntitlementAndClock(base);
-        tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(verified.tab)));
-        setState(verified);
+        const synced = await applyPendingWidgetToggles(verified);
+        tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(synced.tab)));
+        setState(synced);
       } catch {
         setState(createDefaultState(TODAY_KEY));
       }
@@ -230,13 +267,15 @@ function AppInner() {
     const sub = RNAppState.addEventListener('change', async (nextStatus) => {
       if (nextStatus === 'active') {
         setState((prev) => {
-          syncOfflineEntitlementAndClock(prev).then((v) => setState(v));
+          syncOfflineEntitlementAndClock(prev)
+            .then((v) => applyPendingWidgetToggles(v))
+            .then((finalState) => setState(finalState));
           return prev;
         });
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [applyPendingWidgetToggles]);
 
   // Sync Daily Reminder local notifications (debounced 400ms to prevent rapid keystroke alarm races)
   useEffect(() => {
@@ -341,16 +380,22 @@ function AppInner() {
 
   const playSoundById = useCallback(
     (soundId: string) => {
-      const custom = state.customSounds.find((s) => s.id === soundId);
+      let resolvedId = soundId;
+      if (resolvedId === 'inherit') {
+        const listObj = state.lists.find((l) => l.id === taskDraft.listId) || state.lists[0];
+        resolvedId = listObj?.sound || 'chime';
+      }
+      if (resolvedId === 'silent') return;
+
+      const custom = state.customSounds.find((s) => s.id === resolvedId);
       if (custom && proActive) {
         playTrimmedAudioRange(custom.dataUrl, custom.startSec, custom.endSec);
         return;
       }
-      if (soundId !== 'silent') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
+      playBuiltinSound(resolvedId);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     },
-    [state.customSounds, proActive],
+    [state.customSounds, state.lists, taskDraft.listId, proActive],
   );
 
   const openTaskEditor = (task?: TaskItem, defaultDate?: string) => {
@@ -378,7 +423,7 @@ function AppInner() {
         desc: '',
         listId: state.selectedListId === 'all' ? state.lists[0]?.id || 'list-work' : state.selectedListId,
         date: defaultDate || TODAY_KEY,
-        time: '',
+        time: getCurrentTimeHHMM(),
         sound: 'inherit',
         repeat: 'none',
         repeatCustom: { type: 'weekly', weekdays: [0], monthDay: 1 },
@@ -557,6 +602,9 @@ function AppInner() {
     openWheelModal: (target, title, initial) => {
       setActiveSheet(null);
       setWheelModal({ visible: true, target, title, initial });
+    },
+    openTimeModal: (initialTime, onConfirm) => {
+      setTimeModal({ visible: true, initialTime: initialTime || getCurrentTimeHHMM(), onConfirm });
     },
     openCenterModal: (type) => setCenterModal(type),
     playSoundById,
@@ -1367,6 +1415,21 @@ function AppInner() {
             }
             return { ...p, focus: { ...p.focus, customCountdownMin: val } };
           });
+        }}
+      />
+
+      {/* Wheel Time Picker Modal (HH:mm, White Card) */}
+      <WheelTimeModal
+        visible={timeModal.visible}
+        title={tr('pickTimeTitle')}
+        initialTime={timeModal.initialTime}
+        cancelLabel={tr('cancel')}
+        saveLabel={tr('save')}
+        onCancel={() => setTimeModal((p) => ({ ...p, visible: false }))}
+        onConfirm={(hhmm) => {
+          const cb = timeModal.onConfirm;
+          setTimeModal((p) => ({ ...p, visible: false, onConfirm: null }));
+          if (cb) cb(hhmm);
         }}
       />
 

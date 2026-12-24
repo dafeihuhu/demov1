@@ -95,6 +95,27 @@ assert.ok(todoSheetSrc.includes("tr('spectrum')") && todoSheetSrc.includes('onCh
 assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,') && mediaSheetSrc.includes('height: 260'), 'ThemeBgSheet solid tiles & 393:852 preview must use explicit height');
 assert.ok(pluginSrc.includes('Demov1WidgetProvider') && pluginSrc.includes('Demov1WidgetPackage'), 'Config plugin must register Android AppWidgetProvider & NativeModule');
 assert.ok(pluginSrc.includes('com.apple.widgetkit-extension') && pluginSrc.includes('Demov1WidgetBridge'), 'Config plugin must register iOS WidgetKit extension & App Group bridge');
-console.log('PASS [5/5] All iOS & Android platform fixes + WidgetKit + deadlock-free Overlay guards verified');
+assert.ok(pluginSrc.includes('ACTION_TOGGLE_TASK') && pluginSrc.includes('ToggleDemov1TaskIntent'), 'Widgets must support interactive task toggle + sound playback');
+assert.ok(pluginSrc.includes('widget_bg_image') && pluginSrc.includes('widget_bg.jpg'), 'Widgets must support custom photo background');
+assert.ok(typesSrc.includes("list.id === 'list-daily'"), 'getListDisplayName must map list-daily');
+assert.ok(mediaSheetSrc.includes('returnKeyType="done"') && mediaSheetSrc.includes('Keyboard.dismiss()'), 'SoundTrimSheet must dismiss keyboard cleanly');
+
+// Verify 3 built-in WAV files exist & have valid RIFF/WAVE headers
+for (const wavName of ['chime.wav', 'soft.wav', 'celebrate.wav']) {
+  const wavBuf = fs.readFileSync(path.join(root, 'assets', 'sounds', wavName));
+  assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF', `${wavName} must have RIFF header`);
+  assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE', `${wavName} must have WAVE header`);
+}
+
+// Verify no (可选) / (optional) parentheses remain in notesPh or timeOpt across all 7 locales
+for (const f of localeFiles) {
+  assert.ok(!/[()（）]/.test(dicts[f].notesPh), `${f}: notesPh must not contain optional parentheses`);
+  assert.ok(!/[()（）]/.test(dicts[f].timeOpt), `${f}: timeOpt must not contain optional parentheses`);
+}
+
+// Verify WheelTimeModal has zero <Modal>
+const timeModalSrc = fs.readFileSync(path.join(root, 'src', 'components', 'WheelTimeModal.tsx'), 'utf8');
+assert.ok(!timeModalSrc.includes('<Modal'), 'WheelTimeModal must use deadlock-free Overlay Portal');
+console.log('PASS [5/5] All platform fixes, built-in WAV sounds, interactive photo widgets, time wheel, & regression guards verified');
 
 console.log('\nALL 5 UI & REGRESSION AUDIT SUITES PASSED (0 errors)!');

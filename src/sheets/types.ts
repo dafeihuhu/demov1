@@ -64,6 +64,7 @@ export interface SheetCommonProps {
   setActiveSheet: (sheet: ActiveSheetType) => void;
   showToast: (msg: string) => void;
   openWheelModal: (target: 'pomodoro' | 'shortBreak' | 'countdown', title: string, initial: number) => void;
+  openTimeModal: (initialTime: string, onConfirm: (hhmm: string) => void) => void;
   openCenterModal: (type: 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe') => void;
   playSoundById: (soundId: string) => void;
 }
@@ -137,7 +138,7 @@ export function getListDisplayName(
   tr: (key: string) => string,
 ): string {
   if (list.id === 'list-work' && list.name === '工作计划') return tr('listWork');
-  if (list.id === 'list-life' && list.name === '日常陪伴') return tr('listLife');
+  if ((list.id === 'list-daily' || list.id === 'list-life') && list.name === '日常陪伴') return tr('listLife');
   if (list.id === 'list-study' && list.name === '学习成长') return tr('listStudy');
   return list.name;
 }

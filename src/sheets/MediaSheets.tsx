@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, Keyboard, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { computeImageTransform, RGB } from '../core/engine';
 
@@ -628,7 +628,7 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
 
   return (
     <View style={s.gap12}>
-      <View style={s.whiteCardPad}>
+      <Pressable style={s.whiteCardPad} onPress={() => Keyboard.dismiss()}>
         <Text style={s.settingLabel} numberOfLines={1}>
           {draft.fileName}
         </Text>
@@ -671,20 +671,23 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
           minSpan={1}
           onChange={(startSec, endSec) => setDraft((p) => ({ ...p, startSec, endSec }))}
           onChangeEnd={(startSec, endSec) => {
+            Keyboard.dismiss();
             if (draft.uri) {
               playTrimmedAudioRange(draft.uri, startSec, endSec);
             }
           }}
         />
-      </View>
+      </Pressable>
 
       <View style={localStyles.nameInputWrap}>
         <TextInput
-          style={[s.fieldInput, { flex: 1, paddingRight: 32 }]}
+          style={[s.fieldInput, { flex: 1, paddingRight: 38 }]}
           placeholder={tr('soundNamePh')}
           value={draft.name}
           onChangeText={(name) => setDraft((p) => ({ ...p, name }))}
-          clearButtonMode="while-editing"
+          returnKeyType="done"
+          blurOnSubmit
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         {draft.name.length > 0 && (
           <TouchableOpacity
@@ -695,13 +698,31 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
             <CloseIcon size={14} color="#818B82" />
           </TouchableOpacity>
         )}
+        <TouchableOpacity
+          style={localStyles.doneKeyBtn}
+          onPress={() => Keyboard.dismiss()}
+        >
+          <Text style={{ fontSize: 12, fontWeight: '600', color: '#1A1A1A' }}>{tr('doneBtn')}</Text>
+        </TouchableOpacity>
       </View>
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <TouchableOpacity style={[s.secondaryBtn, { flex: 1 }]} onPress={() => onSaveSound(false)}>
+        <TouchableOpacity
+          style={[s.secondaryBtn, { flex: 1 }]}
+          onPress={() => {
+            Keyboard.dismiss();
+            onSaveSound(false);
+          }}
+        >
           <Text style={s.secondaryBtnText}>{tr('saveOnlyBtn')}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[s.primaryBtn, { flex: 1 }]} onPress={() => onSaveSound(true)}>
+        <TouchableOpacity
+          style={[s.primaryBtn, { flex: 1 }]}
+          onPress={() => {
+            Keyboard.dismiss();
+            onSaveSound(true);
+          }}
+        >
           <Text style={s.primaryBtnText}>{tr('saveAndUseBtn')}</Text>
         </TouchableOpacity>
       </View>
@@ -764,16 +785,23 @@ const localStyles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
   },
   clearNameBtn: {
     position: 'absolute',
-    right: 10,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    right: 64,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     backgroundColor: '#EAECE8',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  doneKeyBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#EAECE8',
   },
   portholePreview: {
     width: 150,
