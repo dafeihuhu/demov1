@@ -10,7 +10,7 @@ import {
   pickVideoForAudioExtraction,
   playTrimmedAudioRange,
 } from '../bridges/nativeModules';
-import { CloseIcon, LockIcon, MusicIcon, PlayIcon, TrashIcon, UploadIcon } from '../components/Icons';
+import { CheckIcon, CloseIcon, LockIcon, MusicIcon, PlayIcon, TrashIcon, UploadIcon } from '../components/Icons';
 import { DualRangeSlider, SingleSlider } from '../components/RangeSlider';
 import { sheetStyles as s } from './sheetStyles';
 import { BgDraft, SheetCommonProps, TrimDraft } from './types';
@@ -277,8 +277,8 @@ export const BgAdjustSheet: React.FC<BgAdjustProps> = ({
                 {
                   transform: [
                     { scale: tf.effScale },
-                    { translateX: tf.translateX * 0.45 },
-                    { translateY: tf.translateY * 0.45 },
+                    { translateX: (tf.translateX / 100) * (isPorthole ? 132 : 92) },
+                    { translateY: (tf.translateY / 100) * (isPorthole ? 132 : 184) },
                   ],
                 },
               ]}
@@ -441,6 +441,8 @@ export const BgAdjustSheet: React.FC<BgAdjustProps> = ({
 };
 
 interface SoundMgrProps extends SheetCommonProps {
+  selectedSoundId?: string;
+  onSelectSound?: (soundId: string) => void;
   onPickedForTrim: (meta: {
     uri: string;
     fileName: string;
@@ -457,6 +459,8 @@ export const SoundMgrSheet: React.FC<SoundMgrProps> = ({
   updateState,
   setActiveSheet,
   playSoundById,
+  selectedSoundId,
+  onSelectSound,
   onPickedForTrim,
 }) => {
   const [tab, setTab] = useState<'builtin' | 'my'>('my');
@@ -489,16 +493,25 @@ export const SoundMgrSheet: React.FC<SoundMgrProps> = ({
 
       {tab === 'builtin' ? (
         <View style={s.whiteCard}>
-          {builtinList.map((b, idx) => (
-            <TouchableOpacity
-              key={b.id}
-              style={[s.settingRow, idx === builtinList.length - 1 && s.settingRowLast]}
-              onPress={() => playSoundById(b.id)}
-            >
-              <Text style={s.settingLabel}>{b.name}</Text>
-              <PlayIcon size={14} color="#1A1A1A" />
-            </TouchableOpacity>
-          ))}
+          {builtinList.map((b, idx) => {
+            const isSel = selectedSoundId === b.id;
+            return (
+              <TouchableOpacity
+                key={b.id}
+                style={[s.settingRow, idx === builtinList.length - 1 && s.settingRowLast]}
+                onPress={() => {
+                  playSoundById(b.id);
+                  if (onSelectSound) onSelectSound(b.id);
+                }}
+              >
+                <Text style={[s.settingLabel, isSel && { fontWeight: '700' }]}>{b.name}</Text>
+                <View style={s.rowCenter}>
+                  {isSel && <CheckIcon size={14} color="#1A1A1A" />}
+                  <PlayIcon size={14} color="#1A1A1A" />
+                </View>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       ) : (
         <View style={s.gap12}>
@@ -508,51 +521,66 @@ export const SoundMgrSheet: React.FC<SoundMgrProps> = ({
             </View>
           ) : (
             <View style={s.whiteCard}>
-              {state.customSounds.map((cs, idx) => (
-                <View
-                  key={cs.id}
-                  style={[s.settingRow, idx === state.customSounds.length - 1 && s.settingRowLast]}
-                >
-                  <View style={[s.rowCenter, { flex: 1 }]}>
-                    <MusicIcon size={16} color="#1A1A1A" />
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.settingLabel} numberOfLines={1}>
-                        {cs.name}
-                      </Text>
-                      <Text style={s.mutedText}>
-                        {cs.startSec.toFixed(1)}s – {cs.endSec.toFixed(1)}s · {cs.sizeLabel || 'Audio'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {!proActive ? (
-                    <TouchableOpacity style={s.lockBadge} onPress={() => setActiveSheet('paywall')}>
-                      <LockIcon size={11} color="#FFFFFF" />
-                      <Text style={s.lockBadgeText}>{tr('soundLockedBadge')}</Text>
-                    </TouchableOpacity>
-                  ) : (
-                    <View style={s.rowCenter}>
-                      <TouchableOpacity
-                        hitSlop={8}
-                        onPress={() => playTrimmedAudioRange(cs.dataUrl, cs.startSec, cs.endSec)}
-                      >
-                        <PlayIcon size={15} color="#1A1A1A" />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        hitSlop={8}
-                        onPress={() =>
-                          updateState((p) => ({
-                            ...p,
-                            customSounds: p.customSounds.filter((x) => x.id !== cs.id),
-                          }))
+              {state.customSounds.map((cs, idx) => {
+                const isSel = selectedSoundId === cs.id;
+                return (
+                  <View
+                    key={cs.id}
+                    style={[s.settingRow, idx === state.customSounds.length - 1 && s.settingRowLast]}
+                  >
+                    <TouchableOpacity
+                      style={[s.rowCenter, { flex: 1, paddingVertical: 4 }]}
+                      activeOpacity={0.7}
+                      onPress={() => {
+                        if (!proActive) {
+                          setActiveSheet('paywall');
+                          return;
                         }
-                      >
-                        <TrashIcon size={16} color="#E24B4A" />
+                        playTrimmedAudioRange(cs.dataUrl, cs.startSec, cs.endSec);
+                        if (onSelectSound) onSelectSound(cs.id);
+                      }}
+                    >
+                      <MusicIcon size={16} color="#1A1A1A" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[s.settingLabel, isSel && { fontWeight: '700' }]} numberOfLines={1}>
+                          {cs.name}
+                        </Text>
+                        <Text style={s.mutedText}>
+                          {cs.startSec.toFixed(1)}s – {cs.endSec.toFixed(1)}s · {cs.sizeLabel || 'Audio'}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    {!proActive ? (
+                      <TouchableOpacity style={s.lockBadge} onPress={() => setActiveSheet('paywall')}>
+                        <LockIcon size={11} color="#FFFFFF" />
+                        <Text style={s.lockBadgeText}>{tr('soundLockedBadge')}</Text>
                       </TouchableOpacity>
-                    </View>
-                  )}
-                </View>
-              ))}
+                    ) : (
+                      <View style={s.rowCenter}>
+                        {isSel && <CheckIcon size={14} color="#1A1A1A" />}
+                        <TouchableOpacity
+                          hitSlop={8}
+                          onPress={() => playTrimmedAudioRange(cs.dataUrl, cs.startSec, cs.endSec)}
+                        >
+                          <PlayIcon size={15} color="#1A1A1A" />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          hitSlop={8}
+                          onPress={() =>
+                            updateState((p) => ({
+                              ...p,
+                              customSounds: p.customSounds.filter((x) => x.id !== cs.id),
+                            }))
+                          }
+                        >
+                          <TrashIcon size={16} color="#E24B4A" />
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           )}
 
@@ -681,24 +709,26 @@ export const SoundTrimSheet: React.FC<SoundTrimProps> = ({
       </Pressable>
 
       <View style={localStyles.nameInputWrap}>
-        <TextInput
-          style={[s.fieldInput, { flex: 1, paddingRight: 38 }]}
-          placeholder={tr('soundNamePh')}
-          value={draft.name}
-          onChangeText={(name) => setDraft((p) => ({ ...p, name }))}
-          returnKeyType="done"
-          blurOnSubmit
-          onSubmitEditing={() => Keyboard.dismiss()}
-        />
-        {draft.name.length > 0 && (
-          <TouchableOpacity
-            style={localStyles.clearNameBtn}
-            hitSlop={8}
-            onPress={() => setDraft((p) => ({ ...p, name: '' }))}
-          >
-            <CloseIcon size={14} color="#818B82" />
-          </TouchableOpacity>
-        )}
+        <View style={{ flex: 1, justifyContent: 'center' }}>
+          <TextInput
+            style={[s.fieldInput, { paddingRight: 36 }]}
+            placeholder={tr('soundNamePh')}
+            value={draft.name}
+            onChangeText={(name) => setDraft((p) => ({ ...p, name }))}
+            returnKeyType="done"
+            blurOnSubmit
+            onSubmitEditing={() => Keyboard.dismiss()}
+          />
+          {draft.name.length > 0 && (
+            <TouchableOpacity
+              style={localStyles.clearNameBtn}
+              hitSlop={8}
+              onPress={() => setDraft((p) => ({ ...p, name: '' }))}
+            >
+              <CloseIcon size={14} color="#818B82" />
+            </TouchableOpacity>
+          )}
+        </View>
         <TouchableOpacity
           style={localStyles.doneKeyBtn}
           onPress={() => Keyboard.dismiss()}
@@ -797,7 +827,7 @@ const localStyles = StyleSheet.create({
   },
   clearNameBtn: {
     position: 'absolute',
-    right: 64,
+    right: 10,
     width: 22,
     height: 22,
     borderRadius: 11,

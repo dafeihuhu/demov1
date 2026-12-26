@@ -50,13 +50,24 @@ export function normalizeTimeString(raw: string): string {
 }
 
 // ==================== ① Offline IAP & Anti-Clock-Tampering Bridge ====================
-export async function syncOfflineEntitlementAndClock(state: AppState): Promise<AppState> {
-  const now = Date.now();
-  let storedHighWater = state.entitlement.lastSeenTs || 0;
+export async function readStoredHighWaterTs(): Promise<number> {
   try {
     const raw = await AsyncStorage.getItem(SECURE_HIGH_WATER_KEY);
-    if (raw) storedHighWater = Math.max(storedHighWater, Number(raw) || 0);
+    if (raw) return Number(raw) || 0;
   } catch {}
+  return 0;
+}
+
+export async function writeStoredHighWaterTs(ts: number): Promise<void> {
+  try {
+    await AsyncStorage.setItem(SECURE_HIGH_WATER_KEY, String(ts));
+  } catch {}
+}
+
+export async function syncOfflineEntitlementAndClock(state: AppState): Promise<AppState> {
+  const now = Date.now();
+  const stored = await readStoredHighWaterTs();
+  const storedHighWater = Math.max(state.entitlement.lastSeenTs || 0, stored);
 
   const mergedState: AppState = {
     ...state,
@@ -66,9 +77,7 @@ export async function syncOfflineEntitlementAndClock(state: AppState): Promise<A
     },
   };
   const verified = verifyClockAndExpiryIntegrity(mergedState, now);
-  try {
-    await AsyncStorage.setItem(SECURE_HIGH_WATER_KEY, String(verified.entitlement.lastSeenTs));
-  } catch {}
+  await writeStoredHighWaterTs(verified.entitlement.lastSeenTs);
   return verified;
 }
 
@@ -253,7 +262,9 @@ export async function playTrimmedAudioRange(uri: string, startSec: number = 0, e
     activeStopTimer = setTimeout(() => {
       stopActiveAudioPlayback();
     }, durMs + 80);
-  } catch {}
+  } catch {
+    await playBuiltinSound('chime');
+  }
 }
 
 // ==================== Permanent Local Media Storage (Zero Base64, Cache-Eviction Safe) ====================
@@ -300,8 +311,8 @@ export async function syncWidgetCustomSoundToNative(
   const fileName = `${soundId}.${ext}`;
   try {
     if (Platform.OS === 'ios' && NativeModules.Demov1WidgetModule?.syncWidgetCustomSound) {
-      await NativeModules.Demov1WidgetModule.syncWidgetCustomSound(fileName, plainPath);
-      return fileName;
+      const syncedName = await NativeModules.Demov1WidgetModule.syncWidgetCustomSound(fileName, plainPath);
+      return typeof syncedName === 'string' && syncedName ? syncedName : fileName;
     }
   } catch {}
   return fileName;
@@ -337,6 +348,20 @@ export async function pickVideoForAudioExtraction(): Promise<{
   };
 }
 
+async function probeAudioDurationSeconds(uri: string, fallbackSec: number = 30): Promise<number> {
+  try {
+    const { sound, status } = await Audio.Sound.createAsync({ uri }, { shouldPlay: false });
+    let durSec = fallbackSec;
+    if (status.isLoaded && typeof status.durationMillis === 'number' && status.durationMillis > 0) {
+      durSec = Math.max(1, Number((status.durationMillis / 1000).toFixed(1)));
+    }
+    await sound.unloadAsync();
+    return durSec;
+  } catch {
+    return fallbackSec;
+  }
+}
+
 export async function pickAudioFileForSound(): Promise<{
   uri: string;
   fileName: string;
@@ -352,6 +377,7 @@ export async function pickAudioFileForSound(): Promise<{
   const asset = res.assets[0];
   const fileName = asset.name || 'custom_audio.mp3';
   const persistedUri = await persistLocalMediaFile(asset.uri, 'sounds', 'aud', fileName);
+  const totalDurSec = await probeAudioDurationSeconds(persistedUri, 30);
   const sizeBytes = asset.size || 800 * 1024;
   const sizeLabel =
     sizeBytes >= 1024 * 1024
@@ -360,7 +386,7 @@ export async function pickAudioFileForSound(): Promise<{
   return {
     uri: persistedUri,
     fileName,
-    totalDurSec: 30,
+    totalDurSec,
     sizeLabel,
     sourceType: 'audio',
   };

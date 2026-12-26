@@ -4,6 +4,7 @@
     "slug": "demov1",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
@@ -21,6 +22,10 @@
     },
     "android": {
       "package": "com.demov1.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F8F8F8"
+      },
       "softwareKeyboardLayoutMode": "pan",
       "permissions": [
         "android.permission.VIBRATE",

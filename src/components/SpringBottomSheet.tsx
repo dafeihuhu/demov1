@@ -131,7 +131,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
             style={styles.body}
             contentContainerStyle={styles.bodyContent}
             showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
+            keyboardShouldPersistTaps="always"
             keyboardDismissMode="on-drag"
           >
             {children}

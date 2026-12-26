@@ -41,6 +41,16 @@ jobs:
       - name: Build Release APK via Gradle
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleRelease -Pandroid.kotlinVersion=1.9.25 --no-daemon
+      - name: Verify Android APK Integrity & Architecture Footprint
+        working-directory: android
+        run: |
+          APK_FILE=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+          ls -lh "$APK_FILE"
+          unzip -l "$APK_FILE" | grep -E "lib/arm64-v8a/libhermes\.so|assets/index\.android\.bundle|res/raw/demov1_chime\.wav|res/layout/demov1_widget\.xml"
+          if unzip -l "$APK_FILE" | grep -q "lib/x86_64/"; then
+            echo "ERROR: Emulator x86_64 slice should have been stripped!"
+            exit 1
+          fi
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -81,13 +91,43 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             -quiet \
             build
-      - name: Package Payload into Unsigned .ipa
+      - name: Verify & Package Payload into Unsigned .ipa
         working-directory: ios
         run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/demov1.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Expected $APP_PATH was not produced by xcodebuild"
+            ls -la build/Build/Products/Release-iphoneos || true
+            exit 1
+          fi
+          rm -rf Payload demov1-ios-unsigned.ipa
           mkdir -p Payload
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" | head -n 1)
-          cp -R "$APP_PATH" Payload/
-          zip -qry demov1-ios-unsigned.ipa Payload
+          ditto "$APP_PATH" "Payload/demov1.app"
+
+          echo "=== iOS Payload/demov1.app Component Size Breakdown ==="
+          du -sh Payload/demov1.app Payload/demov1.app/* Payload/demov1.app/Frameworks/* Payload/demov1.app/PlugIns/* 2>/dev/null || true
+
+          for REQUIRED in \
+            "Payload/demov1.app/demov1" \
+            "Payload/demov1.app/main.jsbundle" \
+            "Payload/demov1.app/Info.plist" \
+            "Payload/demov1.app/Frameworks/hermes.framework/hermes" \
+            "Payload/demov1.app/PlugIns/Demov1Widget.appex/Demov1Widget" \
+            "Payload/demov1.app/PlugIns/Demov1Widget.appex/Info.plist" \
+            "Payload/demov1.app/PlugIns/Demov1Widget.appex/chime.wav" \
+            "Payload/demov1.app/PlugIns/Demov1Widget.appex/soft.wav" \
+            "Payload/demov1.app/PlugIns/Demov1Widget.appex/celebrate.wav"
+          do
+            if [ ! -s "$REQUIRED" ]; then
+              echo "FATAL: Missing or empty required iOS bundle file: $REQUIRED"
+              find Payload/demov1.app -maxdepth 4
+              exit 1
+            fi
+          done
+
+          zip -qr demov1-ios-unsigned.ipa Payload
+          ls -lh demov1-ios-unsigned.ipa
       - name: Upload iOS Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:

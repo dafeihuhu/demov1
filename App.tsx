@@ -41,6 +41,7 @@ import {
   resolveTaskSound,
   TaskItem,
   toggleTaskCompleteInState,
+  verifyClockAndExpiryIntegrity,
 } from './src/core/engine';
 import {
   applyWidgetToggleDeltas,
@@ -53,10 +54,12 @@ import {
   persistLocalMediaFile,
   playBuiltinSound,
   playTrimmedAudioRange,
+  readStoredHighWaterTs,
   syncDailyReminderNotifications,
   syncOfflineEntitlementAndClock,
   syncWidgetCustomSoundToNative,
   syncWidgetSnapshot,
+  writeStoredHighWaterTs,
 } from './src/bridges/nativeModules';
 import { HeartIcon } from './src/components/HeartIcon';
 import {
@@ -108,9 +111,9 @@ import {
   WidgetsSheet,
 } from './src/sheets/SettingsSheets';
 
-const TODAY_KEY = formatDateKey();
-const YESTERDAY_KEY = offsetDateKey(-1);
+const INITIAL_TODAY_KEY = formatDateKey();
 const SCREEN_WIDTH = Dimensions.get('window').width;
+const SCREEN_HEIGHT = Dimensions.get('window').height;
 const TAB_ORDER: Array<AppState['tab']> = ['todo', 'focus', 'calendar', 'settings'];
 
 function getCurrentTimeHHMM(): string {
@@ -129,7 +132,12 @@ function sanitizeSoundName(raw: string): string {
 
 function AppInner() {
   const insets = useSafeAreaInsets();
-  const [state, setState] = useState<AppState>(() => createDefaultState(TODAY_KEY));
+  const [todayKey, setTodayKey] = useState(INITIAL_TODAY_KEY);
+  const yesterdayKey = useMemo(() => {
+    const [y, m, d] = todayKey.split('-').map(Number);
+    return offsetDateKey(-1, new Date(y, m - 1, d));
+  }, [todayKey]);
+  const [state, setState] = useState<AppState>(() => createDefaultState(INITIAL_TODAY_KEY));
   const [activeSheet, setActiveSheet] = useState<ActiveSheetType>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -139,7 +147,7 @@ function AppInner() {
     title: '',
     desc: '',
     listId: 'list-work',
-    date: TODAY_KEY,
+    date: INITIAL_TODAY_KEY,
     time: '',
     sound: 'inherit',
     repeat: 'none',
@@ -180,7 +188,7 @@ function AppInner() {
     visible: boolean;
     initialDate: string;
     onConfirm: ((dateKey: string) => void) | null;
-  }>({ visible: false, initialDate: TODAY_KEY, onConfirm: null });
+  }>({ visible: false, initialDate: INITIAL_TODAY_KEY, onConfirm: null });
 
   const [timeModal, setTimeModal] = useState<{
     visible: boolean;
@@ -252,13 +260,15 @@ function AppInner() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const hydrated = await loadPersistedAppState(TODAY_KEY);
+      const liveToday = formatDateKey();
+      setTodayKey(liveToday);
+      const hydrated = await loadPersistedAppState(liveToday);
       if (!mounted) return;
       hydrationReadFailedRef.current = hydrated.readFailed;
 
       let cur = await syncOfflineEntitlementAndClock(hydrated.state);
       const pendingToggles = await consumePendingWidgetToggles();
-      const widgetRes = applyWidgetToggleDeltas(cur, pendingToggles, TODAY_KEY);
+      const widgetRes = applyWidgetToggleDeltas(cur, pendingToggles, liveToday);
       cur = widgetRes.nextState;
 
       const now = Date.now();
@@ -272,57 +282,72 @@ function AppInner() {
       tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(cur.tab)));
       setState(cur);
 
-      if (!hydrated.readFailed && (widgetRes.changed || focusRes.justCompleted || hydrated.fromStorage)) {
+      if (!hydrated.readFailed) {
         if (widgetRes.changed || focusRes.justCompleted) {
           enqueuePersistAppState(cur);
         }
+        for (const cs of cur.customSounds) {
+          syncWidgetCustomSoundToNative(cs.id, cs.dataUrl).catch(() => {});
+        }
+        // Always sync initial snapshot (even on fresh first install) so home screen widgets are never empty
         syncWidgetSnapshot(cur).catch(() => {});
       }
       if (focusRes.justCompleted) {
         if (cur.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
-        if (!cur.focus.silentRemind) setCenterModal('timerEnded');
+        if (!cur.focus.silentRemind) {
+          playBuiltinSound('chime').catch(() => {});
+          setCenterModal('timerEnded');
+        }
       }
     })();
 
     const sub = RNAppState.addEventListener('change', async (nextStatus) => {
       if (nextStatus !== 'active' || !isHydratedRef.current) return;
-      const baseAtResume = stateRef.current;
-      const [verified, pendingToggles] = await Promise.all([
-        syncOfflineEntitlementAndClock(baseAtResume),
+      const [storedHighWater, pendingToggles] = await Promise.all([
+        readStoredHighWaterTs(),
         consumePendingWidgetToggles(),
       ]);
       if (!mounted) return;
 
+      const now = Date.now();
+      const liveToday = formatDateKey(new Date(now));
+      setTodayKey((prev) => (prev === liveToday ? prev : liveToday));
+      setNowTickTs(now);
+
+      // Run entitlement integrity check synchronously against latest live stateRef (zero stale overwrite race)
       const latest = stateRef.current;
-      let merged: AppState = {
-        ...latest,
-        entitlement: {
-          ...latest.entitlement,
-          lastSeenTs: Math.max(latest.entitlement.lastSeenTs || 0, verified.entitlement.lastSeenTs || 0),
-          clockTampered: latest.entitlement.clockTampered || verified.entitlement.clockTampered,
-          expired: latest.entitlement.expired || verified.entitlement.expired,
-          tier: verified.entitlement.expired ? 'free' : latest.entitlement.tier,
+      const highWater = Math.max(latest.entitlement.lastSeenTs || 0, storedHighWater);
+      const verified = verifyClockAndExpiryIntegrity(
+        {
+          ...latest,
+          entitlement: { ...latest.entitlement, lastSeenTs: highWater },
         },
-      };
+        now,
+      );
+      writeStoredHighWaterTs(verified.entitlement.lastSeenTs).catch(() => {});
+
+      let merged = verified;
       let changed =
+        merged.entitlement.tier !== latest.entitlement.tier ||
         merged.entitlement.expired !== latest.entitlement.expired ||
         merged.entitlement.clockTampered !== latest.entitlement.clockTampered ||
         merged.entitlement.lastSeenTs !== latest.entitlement.lastSeenTs;
 
-      const widgetRes = applyWidgetToggleDeltas(merged, pendingToggles, TODAY_KEY);
+      const widgetRes = applyWidgetToggleDeltas(merged, pendingToggles, liveToday);
       if (widgetRes.changed) {
         merged = widgetRes.nextState;
         changed = true;
       }
 
-      const now = Date.now();
-      setNowTickTs(now);
       const focusRes = reconcileFocusTimer(merged, now);
       if (focusRes.justCompleted) {
         merged = focusRes.nextState;
         changed = true;
         if (merged.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
-        if (!merged.focus.silentRemind) setCenterModal('timerEnded');
+        if (!merged.focus.silentRemind) {
+          playBuiltinSound('chime').catch(() => {});
+          setCenterModal('timerEnded');
+        }
       }
 
       if (changed) {
@@ -419,6 +444,7 @@ function AppInner() {
         if (curState.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
         updateState(() => res.nextState);
         if (!curState.focus.silentRemind) {
+          playBuiltinSound('chime').catch(() => {});
           setCenterModal('timerEnded');
         }
       }
@@ -460,7 +486,7 @@ function AppInner() {
         title: task.title,
         desc: task.desc,
         listId: task.listId,
-        date: task.dueDate || TODAY_KEY,
+        date: task.dueDate || todayKey,
         time: task.dueTime || '',
         sound: task.sound || 'inherit',
         repeat: task.repeat || 'none',
@@ -472,7 +498,7 @@ function AppInner() {
         title: '',
         desc: '',
         listId: state.selectedListId === 'all' ? state.lists[0]?.id || 'list-work' : state.selectedListId,
-        date: defaultDate || TODAY_KEY,
+        date: defaultDate || todayKey,
         time: getCurrentTimeHHMM(),
         sound: 'inherit',
         repeat: 'none',
@@ -524,7 +550,7 @@ function AppInner() {
         listId: taskDraft.listId,
         title,
         desc: taskDraft.desc.trim(),
-        dueDate: rawDate || TODAY_KEY,
+        dueDate: rawDate || todayKey,
         dueTime: taskDraft.time || null,
         repeat: taskDraft.repeat,
         repeatCustom: taskDraft.repeat === 'custom' ? taskDraft.repeatCustom : null,
@@ -574,23 +600,23 @@ function AppInner() {
     const filtered = state.tasks.filter((tk) => {
       if (state.selectedListId !== 'all' && tk.listId !== state.selectedListId) return false;
       if (q && !tk.title.toLowerCase().includes(q) && !tk.desc.toLowerCase().includes(q)) return false;
-      if (state.todoFilter === 'today') return doesTaskOccurOnDate(tk, TODAY_KEY);
-      return !isTaskCompletedOnDate(state, tk, TODAY_KEY);
+      if (state.todoFilter === 'today') return doesTaskOccurOnDate(tk, todayKey, todayKey);
+      return !isTaskCompletedOnDate(state, tk, todayKey);
     });
     if (state.prefs.completedToBottom) {
       return [...filtered].sort((a, b) => {
-        const da = isTaskCompletedOnDate(state, a, TODAY_KEY) ? 1 : 0;
-        const db = isTaskCompletedOnDate(state, b, TODAY_KEY) ? 1 : 0;
+        const da = isTaskCompletedOnDate(state, a, todayKey) ? 1 : 0;
+        const db = isTaskCompletedOnDate(state, b, todayKey) ? 1 : 0;
         return da - db;
       });
     }
     return filtered;
-  }, [state]);
+  }, [state, todayKey]);
 
   // Calendar grid
   const calendarMeta = useMemo(() => {
-    const now = new Date();
-    const target = new Date(now.getFullYear(), now.getMonth() + state.calendarMonthOffset, 1);
+    const [ty, tm] = todayKey.split('-').map(Number);
+    const target = new Date(ty, tm - 1 + state.calendarMonthOffset, 1);
     const year = target.getFullYear();
     const month = target.getMonth();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -604,12 +630,12 @@ function AppInner() {
       });
     }
     return { year, month: month + 1, cells };
-  }, [state.calendarMonthOffset]);
+  }, [state.calendarMonthOffset, todayKey]);
 
-  const calendarStreak = useMemo(() => computeCalendarStreak(state, TODAY_KEY), [state]);
+  const calendarStreak = useMemo(() => computeCalendarStreak(state, todayKey), [state, todayKey]);
   const selectedDayTasks = useMemo(
-    () => state.tasks.filter((tk) => doesTaskOccurOnDate(tk, state.selectedCalDate)),
-    [state.tasks, state.selectedCalDate],
+    () => state.tasks.filter((tk) => doesTaskOccurOnDate(tk, state.selectedCalDate, todayKey)),
+    [state.tasks, state.selectedCalDate, todayKey],
   );
 
   // Focus display clock
@@ -655,7 +681,7 @@ function AppInner() {
   const sheetCommon: SheetCommonProps = {
     state,
     proActive,
-    todayKey: TODAY_KEY,
+    todayKey,
     tr,
     updateState,
     setActiveSheet,
@@ -665,7 +691,7 @@ function AppInner() {
       setWheelModal({ visible: true, target, title, initial });
     },
     openDateModal: (initialDate, onConfirm) => {
-      setDateModal({ visible: true, initialDate: isValidDateKey(initialDate) ? initialDate : TODAY_KEY, onConfirm });
+      setDateModal({ visible: true, initialDate: isValidDateKey(initialDate) ? initialDate : todayKey, onConfirm });
     },
     openTimeModal: (initialTime, onConfirm) => {
       setTimeModal({ visible: true, initialTime: initialTime || getCurrentTimeHHMM(), onConfirm });
@@ -718,6 +744,16 @@ function AppInner() {
         return (
           <SoundMgrSheet
             {...sheetCommon}
+            selectedSoundId={returnToTaskEditorAfterTrim ? taskDraft.sound : undefined}
+            onSelectSound={
+              returnToTaskEditorAfterTrim
+                ? (sid) => {
+                    setTaskDraft((p) => ({ ...p, sound: sid }));
+                    setReturnToTaskEditorAfterTrim(false);
+                    setActiveSheet('taskEditor');
+                  }
+                : undefined
+            }
             onPickedForTrim={(meta) => {
               setTrimDraft({
                 uri: meta.uri,
@@ -752,7 +788,9 @@ function AppInner() {
                 dataUrl: trimDraft.uri,
               };
               updateState((p) => ({ ...p, customSounds: [item, ...p.customSounds] }));
-              syncWidgetCustomSoundToNative(newId, trimDraft.uri).catch(() => {});
+              syncWidgetCustomSoundToNative(newId, trimDraft.uri)
+                .then(() => syncWidgetSnapshot(stateRef.current))
+                .catch(() => {});
               showToast(tr('soundSavedToast'));
               if (useNow && returnToTaskEditorAfterTrim) {
                 setTaskDraft((p) => ({ ...p, sound: newId }));
@@ -771,7 +809,14 @@ function AppInner() {
       case 'language':
         return <LanguageSheet {...sheetCommon} />;
       case 'localBackup':
-        return <LocalBackupSheet {...sheetCommon} />;
+        return (
+          <LocalBackupSheet
+            {...sheetCommon}
+            onResetStorageGuard={() => {
+              hydrationReadFailedRef.current = false;
+            }}
+          />
+        );
       case 'feedback':
         return <FeedbackSheet {...sheetCommon} />;
       case 'about':
@@ -798,7 +843,7 @@ function AppInner() {
   const renderTaskCard = (tk: TaskItem, dateKey: string) => {
     const done = isTaskCompletedOnDate(state, tk, dateKey);
     const listObj = state.lists.find((l) => l.id === tk.listId);
-    const dateText = formatLocaleDate(dateKey, TODAY_KEY, YESTERDAY_KEY, state.lang);
+    const dateText = formatLocaleDate(dateKey, todayKey, yesterdayKey, state.lang);
     const repeatText = formatRepeatTag(tk, state.lang);
 
     return (
@@ -847,8 +892,8 @@ function AppInner() {
               {
                 transform: [
                   { scale: pageTransform.effScale },
-                  { translateX: pageTransform.translateX },
-                  { translateY: pageTransform.translateY },
+                  { translateX: (pageTransform.translateX / 100) * SCREEN_WIDTH },
+                  { translateY: (pageTransform.translateY / 100) * SCREEN_HEIGHT },
                 ],
               },
             ]}
@@ -959,7 +1004,7 @@ function AppInner() {
                     tk.dueDate &&
                     isValidDateKey(tk.dueDate)
                       ? tk.dueDate
-                      : TODAY_KEY;
+                      : todayKey;
                   return renderTaskCard(tk, displayDateKey);
                 })
               )}
@@ -1076,8 +1121,8 @@ function AppInner() {
                       {
                         transform: [
                           { scale: portholeTf.effScale },
-                          { translateX: portholeTf.translateX },
-                          { translateY: portholeTf.translateY },
+                          { translateX: (portholeTf.translateX / 100) * 273 },
+                          { translateY: (portholeTf.translateY / 100) * 273 },
                         ],
                       },
                     ]}
@@ -1188,7 +1233,7 @@ function AppInner() {
               <TouchableOpacity
                 style={styles.todayBtn}
                 onPress={() =>
-                  updateState((p) => ({ ...p, calendarMonthOffset: 0, selectedCalDate: TODAY_KEY }))
+                  updateState((p) => ({ ...p, calendarMonthOffset: 0, selectedCalDate: todayKey }))
                 }
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
@@ -1211,11 +1256,11 @@ function AppInner() {
                   onPress={() =>
                     updateState((p) => {
                       const nextOffset = p.calendarMonthOffset - 1;
-                      const d = new Date();
-                      const dt = new Date(d.getFullYear(), d.getMonth() + nextOffset, 1);
+                      const [ty, tm] = todayKey.split('-').map(Number);
+                      const dt = new Date(ty, tm - 1 + nextOffset, 1);
                       const nextDate =
                         nextOffset === 0
-                          ? TODAY_KEY
+                          ? todayKey
                           : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-01`;
                       return { ...p, calendarMonthOffset: nextOffset, selectedCalDate: nextDate };
                     })
@@ -1231,11 +1276,11 @@ function AppInner() {
                   onPress={() =>
                     updateState((p) => {
                       const nextOffset = p.calendarMonthOffset + 1;
-                      const d = new Date();
-                      const dt = new Date(d.getFullYear(), d.getMonth() + nextOffset, 1);
+                      const [ty, tm] = todayKey.split('-').map(Number);
+                      const dt = new Date(ty, tm - 1 + nextOffset, 1);
                       const nextDate =
                         nextOffset === 0
-                          ? TODAY_KEY
+                          ? todayKey
                           : `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-01`;
                       return { ...p, calendarMonthOffset: nextOffset, selectedCalDate: nextDate };
                     })
@@ -1257,10 +1302,10 @@ function AppInner() {
                   if (!cell.day || !cell.dateKey) return <View key={`e-${idx}`} style={styles.calCell} />;
                   const dk = cell.dateKey;
                   const selected = state.selectedCalDate === dk;
-                  const isToday = dk === TODAY_KEY;
-                  const allDone = isDayAllCompleted(state, dk);
+                  const isToday = dk === todayKey;
+                  const allDone = isDayAllCompleted(state, dk, todayKey);
                   const hasOpen = state.tasks.some(
-                    (tk) => doesTaskOccurOnDate(tk, dk) && !isTaskCompletedOnDate(state, tk, dk),
+                    (tk) => doesTaskOccurOnDate(tk, dk, todayKey) && !isTaskCompletedOnDate(state, tk, dk),
                   );
                   return (
                     <TouchableOpacity
@@ -1432,7 +1477,7 @@ function AppInner() {
       {!keyboardVisible && (state.tab === 'todo' || state.tab === 'calendar') && (
         <TouchableOpacity
           style={[styles.fab, { bottom: Math.max(82, insets.bottom + 76) }]}
-          onPress={() => openTaskEditor(undefined, state.tab === 'calendar' ? state.selectedCalDate : TODAY_KEY)}
+          onPress={() => openTaskEditor(undefined, state.tab === 'calendar' ? state.selectedCalDate : todayKey)}
         >
           <Text style={styles.fabText}>+ {tr('addTask')}</Text>
         </TouchableOpacity>

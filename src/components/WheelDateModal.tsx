@@ -135,6 +135,8 @@ export const WheelDateModal: React.FC<WheelDateModalProps> = ({
               decelerationRate="fast"
               bounces={false}
               onScroll={onYearScroll}
+              onMomentumScrollEnd={onYearScroll}
+              onScrollEndDrag={onYearScroll}
               scrollEventThrottle={16}
             >
               {YEARS.map((y, idx) => (
@@ -163,6 +165,8 @@ export const WheelDateModal: React.FC<WheelDateModalProps> = ({
               decelerationRate="fast"
               bounces={false}
               onScroll={onMonthScroll}
+              onMomentumScrollEnd={onMonthScroll}
+              onScrollEndDrag={onMonthScroll}
               scrollEventThrottle={16}
             >
               {MONTHS.map((m) => (
@@ -193,6 +197,8 @@ export const WheelDateModal: React.FC<WheelDateModalProps> = ({
               decelerationRate="fast"
               bounces={false}
               onScroll={onDayScroll}
+              onMomentumScrollEnd={onDayScroll}
+              onScrollEndDrag={onDayScroll}
               scrollEventThrottle={16}
             >
               {days.map((d) => (

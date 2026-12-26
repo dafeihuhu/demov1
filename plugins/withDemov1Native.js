@@ -183,6 +183,7 @@ const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/demov1_widget"
+    android:previewLayout="@layout/demov1_widget"
     android:previewImage="@mipmap/ic_launcher"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />
@@ -327,23 +328,27 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                 var customUri: String? = null
                 var startSec = 0.0
                 var endSec = 5.0
-                var openCount = 0
+                val prevOpenCount = obj.optInt("todayOpenCount", arr.length())
+                var foundTask = false
 
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
-                    var done = item.optBoolean("done", false)
                     if (item.optString("id") == taskId) {
-                        done = !done
+                        val done = !item.optBoolean("done", false)
                         item.put("done", done)
                         toggledToDone = done
+                        foundTask = true
                         soundId = item.optString("soundId", "chime")
                         customUri = if (item.isNull("customSoundUri")) null else item.optString("customSoundUri", "")
                         startSec = item.optDouble("startSec", 0.0)
                         endSec = item.optDouble("endSec", 5.0)
+                        break
                     }
-                    if (!done) openCount++
                 }
-                obj.put("todayOpenCount", openCount)
+                if (foundTask) {
+                    val nextOpen = (prevOpenCount + if (toggledToDone) -1 else 1).coerceAtLeast(0)
+                    obj.put("todayOpenCount", nextOpen)
+                }
 
                 val pendingRaw = prefs.getString(KEY_PENDING_TOGGLES, "[]") ?: "[]"
                 val pendingArr = try { JSONArray(pendingRaw) } catch (_: Exception) { JSONArray() }
@@ -736,15 +741,18 @@ struct ToggleDemov1TaskIntent: AppIntent {
         }
 
         var toggledDone = false
+        var foundTask = false
         var playSoundId = "chime"
         var customFileName: String? = nil
         var startSec: Double = 0
         var endSec: Double = 5
+        let prevOpenCount = snap.todayOpenCount ?? tasks.filter { !$0.done }.count
 
         for i in tasks.indices {
             if tasks[i].id == taskId {
                 tasks[i].done.toggle()
                 toggledDone = tasks[i].done
+                foundTask = true
                 playSoundId = tasks[i].soundId ?? "chime"
                 customFileName = tasks[i].customSoundFileName
                 startSec = max(0, tasks[i].startSec ?? 0)
@@ -753,7 +761,9 @@ struct ToggleDemov1TaskIntent: AppIntent {
             }
         }
         snap.topTasks = tasks
-        snap.todayOpenCount = tasks.filter { !$0.done }.count
+        if foundTask {
+            snap.todayOpenCount = max(0, prevOpenCount + (toggledDone ? -1 : 1))
+        }
 
         if let encoded = try? JSONEncoder().encode(snap), let outStr = String(data: encoded, encoding: .utf8) {
             defaults.set(outStr, forKey: kSnapshotKey)
@@ -773,41 +783,50 @@ struct ToggleDemov1TaskIntent: AppIntent {
         WidgetCenter.shared.reloadAllTimelines()
 
         if toggledDone && playSoundId != "silent" {
-            var soundUrl: URL? = nil
+            var player: AVAudioPlayer? = nil
             var isCustom = false
+
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
 
             if playSoundId == "custom",
                let fname = customFileName,
                let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: kAppGroupSuite) {
-                let candidate = container.appendingPathComponent("sounds").appendingPathComponent(fname)
-                if FileManager.default.fileExists(atPath: candidate.path) {
-                    soundUrl = candidate
-                    isCustom = true
+                let soundsDir = container.appendingPathComponent("sounds")
+                let baseName = (fname as NSString).deletingPathExtension
+                let m4aCandidate = soundsDir.appendingPathComponent("\\(baseName).m4a")
+                let rawCandidate = soundsDir.appendingPathComponent(fname)
+                for candidate in [m4aCandidate, rawCandidate] {
+                    if FileManager.default.fileExists(atPath: candidate.path),
+                       let p = try? AVAudioPlayer(contentsOf: candidate) {
+                        player = p
+                        isCustom = true
+                        break
+                    }
                 }
             }
 
-            if soundUrl == nil {
+            if player == nil {
                 let resName: String
                 switch playSoundId {
                 case "soft": resName = "soft"
                 case "celebrate": resName = "celebrate"
                 default: resName = "chime"
                 }
-                soundUrl = Bundle.main.url(forResource: resName, withExtension: "wav")
+                if let builtinUrl = Bundle.main.url(forResource: resName, withExtension: "wav") ?? Bundle.main.url(forResource: "chime", withExtension: "wav") {
+                    player = try? AVAudioPlayer(contentsOf: builtinUrl)
+                    isCustom = false
+                }
             }
 
-            if let url = soundUrl {
-                try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-                try? AVAudioSession.sharedInstance().setActive(true)
-                if let player = try? AVAudioPlayer(contentsOf: url) {
-                    if isCustom && startSec > 0 && startSec < player.duration {
-                        player.currentTime = startSec
-                    }
-                    player.play()
-                    let playSec = isCustom ? min(max(endSec - startSec, 0.35), 10.0) : 0.75
-                    try? await Task.sleep(nanoseconds: UInt64(playSec * 1_000_000_000))
-                    player.stop()
+            if let p = player {
+                if isCustom && startSec > 0 && startSec < p.duration {
+                    p.currentTime = startSec
                 }
+                p.play()
+                let playSec = isCustom ? min(max(endSec - startSec, 0.35), 10.0) : 0.75
+                try? await Task.sleep(nanoseconds: UInt64(playSec * 1_000_000_000))
+                p.stop()
             }
         }
         return .result()
@@ -1017,6 +1036,7 @@ struct Demov1Widget: Widget {
 
 const IOS_BRIDGE_SWIFT = `import Foundation
 import WidgetKit
+import AVFoundation
 
 @objc(Demov1WidgetModule)
 class Demov1WidgetModule: NSObject {
@@ -1055,15 +1075,43 @@ class Demov1WidgetModule: NSObject {
 
     @objc(syncWidgetCustomSound:filePath:resolver:rejecter:)
     func syncWidgetCustomSound(_ fileName: String, filePath: String, resolver resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
-        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
-            let dir = container.appendingPathComponent("sounds", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let dst = dir.appendingPathComponent(fileName)
-            let src = URL(fileURLWithPath: filePath)
-            try? FileManager.default.removeItem(at: dst)
-            try? FileManager.default.copyItem(at: src, to: dst)
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) else {
+            resolve(fileName)
+            return
         }
-        resolve(true)
+        let dir = container.appendingPathComponent("sounds", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let src = URL(fileURLWithPath: filePath)
+        let ext = src.pathExtension.lowercased()
+
+        // Transcode video containers (.mp4/.mov/.m4v) into .m4a so AVAudioPlayer inside WidgetKit can play them directly
+        if ext == "mp4" || ext == "mov" || ext == "m4v" {
+            let baseName = (fileName as NSString).deletingPathExtension
+            let m4aName = "\\(baseName).m4a"
+            let dst = dir.appendingPathComponent(m4aName)
+            try? FileManager.default.removeItem(at: dst)
+            let asset = AVURLAsset(url: src)
+            if let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) {
+                exporter.outputURL = dst
+                exporter.outputFileType = .m4a
+                exporter.exportAsynchronously {
+                    if exporter.status == .completed {
+                        resolve(m4aName)
+                    } else {
+                        let rawDst = dir.appendingPathComponent(fileName)
+                        try? FileManager.default.removeItem(at: rawDst)
+                        try? FileManager.default.copyItem(at: src, to: rawDst)
+                        resolve(fileName)
+                    }
+                }
+                return
+            }
+        }
+
+        let dst = dir.appendingPathComponent(fileName)
+        try? FileManager.default.removeItem(at: dst)
+        try? FileManager.default.copyItem(at: src, to: dst)
+        resolve(fileName)
     }
 
     @objc(consumePendingToggles:rejecter:)
@@ -1194,9 +1242,14 @@ module.exports = function withDemov1Native(config) {
   ]);
 
   config = withGradleProperties(config, (mod) => {
-    const idx = mod.modResults.findIndex((p) => p.type === 'property' && p.key === 'android.kotlinVersion');
-    if (idx >= 0) mod.modResults[idx].value = '1.9.25';
-    else mod.modResults.push({ type: 'property', key: 'android.kotlinVersion', value: '1.9.25' });
+    const setProp = (key, value) => {
+      const idx = mod.modResults.findIndex((p) => p.type === 'property' && p.key === key);
+      if (idx >= 0) mod.modResults[idx].value = value;
+      else mod.modResults.push({ type: 'property', key, value });
+    };
+    setProp('android.kotlinVersion', '1.9.25');
+    // Build only real phone ARM architectures (arm64-v8a + armeabi-v7a), stripping 34 MB of PC emulator x86/x86_64 bloat
+    setProp('reactNativeArchitectures', 'armeabi-v7a,arm64-v8a');
     return mod;
   });
 
@@ -1255,13 +1308,11 @@ module.exports = function withDemov1Native(config) {
     const existingTarget = project.pbxTargetByName('Demov1Widget');
     if (!existingTarget) {
       const widgetTarget = project.addTarget('Demov1Widget', 'app_extension', 'Demov1Widget', 'com.demov1.app.widget');
-      const widgetGroup = project.addPbxGroup(
-        ['Info.plist', 'Demov1Widget.entitlements'],
-        'Demov1Widget',
-        'Demov1Widget'
-      );
+      // Empty initial array avoids node-xcode creating spurious PBXBuildFile entries for plist/entitlements
+      const widgetGroup = project.addPbxGroup([], 'Demov1Widget', 'Demov1Widget');
       const rootGroupKey = project.getFirstProject().firstProject.mainGroup;
       project.addToPbxGroup(widgetGroup.uuid, rootGroupKey);
+      project.addFile('Demov1Widget.entitlements', widgetGroup.uuid);
 
       project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', widgetTarget.uuid);
       project.addSourceFile('Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
@@ -1271,12 +1322,16 @@ module.exports = function withDemov1Native(config) {
         'Frameworks',
         widgetTarget.uuid
       );
-      project.addBuildPhase(
-        ['Demov1Widget/chime.wav', 'Demov1Widget/soft.wav', 'Demov1Widget/celebrate.wav'],
-        'PBXResourcesBuildPhase',
-        'Resources',
-        widgetTarget.uuid
-      );
+      project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', widgetTarget.uuid);
+      for (const wavName of ['chime.wav', 'soft.wav', 'celebrate.wav']) {
+        const wavFile = project.addFile(wavName, widgetGroup.uuid, { lastKnownFileType: 'audio.wav' });
+        if (wavFile) {
+          wavFile.target = widgetTarget.uuid;
+          wavFile.uuid = project.generateUuid();
+          project.addToPbxBuildFileSection(wavFile);
+          project.addToPbxResourcesBuildPhase(wavFile);
+        }
+      }
 
       const configs = project.pbxXCBuildConfigurationSection();
       for (const key of Object.keys(configs)) {

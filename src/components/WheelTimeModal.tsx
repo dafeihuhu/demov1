@@ -110,6 +110,8 @@ export const WheelTimeModal: React.FC<WheelTimeModalProps> = ({
               decelerationRate="fast"
               bounces={false}
               onScroll={onHourScroll}
+              onMomentumScrollEnd={onHourScroll}
+              onScrollEndDrag={onHourScroll}
               scrollEventThrottle={16}
             >
               {HOURS.map((h) => (
@@ -142,6 +144,8 @@ export const WheelTimeModal: React.FC<WheelTimeModalProps> = ({
               decelerationRate="fast"
               bounces={false}
               onScroll={onMinuteScroll}
+              onMomentumScrollEnd={onMinuteScroll}
+              onScrollEndDrag={onMinuteScroll}
               scrollEventThrottle={16}
             >
               {MINUTES.map((m) => (

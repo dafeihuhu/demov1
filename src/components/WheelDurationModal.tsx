@@ -91,6 +91,8 @@ export const WheelDurationModal: React.FC<WheelDurationModalProps> = ({
             decelerationRate="fast"
             bounces={false}
             onScroll={handleScroll}
+            onMomentumScrollEnd={handleScroll}
+            onScrollEndDrag={handleScroll}
             scrollEventThrottle={16}
           >
             {ITEMS.map((v) => {

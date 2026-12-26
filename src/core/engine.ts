@@ -115,6 +115,7 @@ export interface AppState {
     elapsedSeconds: number;
     startedAtTs?: number | null;
     accumulatedSec?: number;
+    pomoCycle?: number;
     todayFocusMin: number;
     weekFocusMin: number;
     musicMode: 'mute' | 'tick' | 'custom';
@@ -329,6 +330,7 @@ export function createDefaultState(todayKey: string = formatDateKey()): AppState
       elapsedSeconds: 0,
       startedAtTs: null,
       accumulatedSec: 0,
+      pomoCycle: 0,
       todayFocusMin: 25,
       weekFocusMin: 110,
       musicMode: 'mute',
@@ -568,7 +570,12 @@ export function formatRepeatTag(task: TaskItem, langSetting: LangSetting = 'syst
 // ==================== Wall-Clock Focus Timer Engine (Drift-Free & Process-Kill Resilient) ====================
 export function getFocusTotalSeconds(focus: AppState['focus']): number {
   if (focus.mode === 'countdown') return Math.max(1, focus.customCountdownMin) * 60;
-  if (focus.phase === 'shortBreak') return Math.max(1, focus.shortBreakMin) * 60;
+  if (focus.phase === 'shortBreak') {
+    const cycle = focus.pomoCycle ?? 0;
+    const isLongBreak = focus.longBreak && cycle > 0 && cycle % 4 === 0;
+    const breakMin = isLongBreak ? Math.max(15, focus.shortBreakMin * 3) : focus.shortBreakMin;
+    return Math.max(1, breakMin) * 60;
+  }
   return Math.max(1, focus.pomodoroMin) * 60;
 }
 
@@ -599,6 +606,7 @@ export function reconcileFocusTimer(
   }
   const minsEarned = Math.max(1, Math.round(totalSec / 60));
   const earnedFocus = f.phase === 'focus' ? minsEarned : 0;
+  const nextCycle = f.mode === 'pomodoro' && f.phase === 'focus' ? (f.pomoCycle ?? 0) + 1 : f.pomoCycle ?? 0;
   const nextPhase: 'focus' | 'shortBreak' =
     f.mode === 'pomodoro' ? (f.phase === 'focus' ? 'shortBreak' : 'focus') : 'focus';
 
@@ -613,6 +621,7 @@ export function reconcileFocusTimer(
         startedAtTs: null,
         accumulatedSec: 0,
         elapsedSeconds: 0,
+        pomoCycle: nextCycle,
         todayFocusMin: f.todayFocusMin + earnedFocus,
         weekFocusMin: f.weekFocusMin + earnedFocus,
         phase: nextPhase,

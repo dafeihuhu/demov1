@@ -130,6 +130,18 @@ for (const f of localeFiles) {
 // Verify WheelTimeModal has zero <Modal>
 const timeModalSrc = fs.readFileSync(path.join(root, 'src', 'components', 'WheelTimeModal.tsx'), 'utf8');
 assert.ok(!timeModalSrc.includes('<Modal'), 'WheelTimeModal must use deadlock-free Overlay Portal');
-console.log('PASS [5/5] All platform fixes, built-in WAV sounds, interactive photo widgets, time wheel, & regression guards verified');
+assert.ok(timeModalSrc.includes('onMomentumScrollEnd') && dateModalSrc.includes('onMomentumScrollEnd') && wheelSrc.includes('onMomentumScrollEnd'), 'All wheel pickers must lock snapped values onMomentumScrollEnd');
+
+// Verify deep audit fixes: RangeSlider gesture lock + live refs, SpringBottomSheet tap persistence, audio duration probing, iOS .m4a transcoding, app icons
+const rangeSliderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'RangeSlider.tsx'), 'utf8');
+const nativeModSrc = fs.readFileSync(path.join(root, 'src', 'bridges', 'nativeModules.ts'), 'utf8');
+assert.ok(rangeSliderSrc.includes('onPanResponderTerminationRequest: () => false') && rangeSliderSrc.includes('propsRef.current'), 'RangeSlider must prevent ScrollView gesture theft and eliminate stale PanResponder closures');
+assert.ok(sheetCompSrc.includes('keyboardShouldPersistTaps="always"'), 'SpringBottomSheet must fire button taps immediately while keyboard is open');
+assert.ok(nativeModSrc.includes('probeAudioDurationSeconds'), 'pickAudioFileForSound must probe real audio duration instead of hardcoding 30s');
+assert.ok(pluginSrc.includes('AVAssetExportPresetAppleM4A'), 'iOS bridge must transcode video containers to .m4a for WidgetKit AVAudioPlayer compatibility');
+assert.ok(pluginSrc.includes('reactNativeArchitectures'), 'Android build must target real ARM architectures without emulator x86 bloat');
+assert.ok(fs.existsSync(path.join(root, 'assets', 'icon.png')) && fs.existsSync(path.join(root, 'assets', 'adaptive-icon.png')), 'Native 1024x1024 app icons must exist');
+assert.equal(appJson.expo.icon, './assets/icon.png', 'app.json must reference ./assets/icon.png');
+console.log('PASS [5/5] All platform fixes, built-in WAV sounds, interactive photo widgets, slider locks, & packaging guards verified');
 
 console.log('\nALL 5 UI & REGRESSION AUDIT SUITES PASSED (0 errors)!');

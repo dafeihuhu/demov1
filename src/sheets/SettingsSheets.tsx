@@ -5,7 +5,15 @@ import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState, createDefaultState, dedupeReminderItems, STORE_PRICES } from '../core/engine';
+import {
+  AppState,
+  createDefaultState,
+  dedupeReminderItems,
+  doesTaskOccurOnDate,
+  isTaskCompletedOnDate,
+  mergeHydratedState,
+  STORE_PRICES,
+} from '../core/engine';
 import { activateProSubscription, normalizeTimeString, requestPinAndroidWidget, saveWidgetBackgroundImage } from '../bridges/nativeModules';
 import { LANGUAGE_OPTIONS } from '../i18n';
 import { CheckIcon, ChevronRightIcon, TrashIcon, UploadIcon } from '../components/Icons';
@@ -206,6 +214,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
 export const WidgetsSheet: React.FC<SheetCommonProps> = ({
   state,
   proActive,
+  todayKey,
   tr,
   updateState,
   setActiveSheet,
@@ -219,6 +228,8 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
   const bgImage = state.widgets.desktopBgImage || null;
   const hasPhotoBg = bgMode === 'image' && Boolean(bgImage);
   const isDark = !hasPhotoBg && bgColor === '#1A1A1A';
+  const todayTasks = state.tasks.filter((tk) => doesTaskOccurOnDate(tk, todayKey, todayKey));
+  const todayOpenCount = todayTasks.filter((tk) => !isTaskCompletedOnDate(state, tk, todayKey)).length;
 
   const setWidgetField = (patch: Partial<AppState['widgets']>) =>
     updateState((p) => ({ ...p, widgets: { ...p.widgets, ...patch } }));
@@ -321,16 +332,23 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
 
               {kind === 'habits' ? (
                 <View style={{ gap: 6, marginTop: 8 }}>
-                  {state.tasks.slice(0, size === 'large' ? 5 : 2).map((tk) => (
-                    <Text
-                      key={tk.id}
-                      style={{ fontSize: 13, color: isDark ? '#EAEAEA' : '#1A1A1A', fontWeight: '500' }}
-                      numberOfLines={1}
-                    >
-                      ○ {tk.title}
-                    </Text>
-                  ))}
-                  {state.tasks.length === 0 && (
+                  {todayTasks.slice(0, size === 'large' ? 5 : 3).map((tk) => {
+                    const done = isTaskCompletedOnDate(state, tk, todayKey);
+                    return (
+                      <Text
+                        key={tk.id}
+                        style={{
+                          fontSize: 13,
+                          color: done ? '#818B82' : isDark ? '#EAEAEA' : '#1A1A1A',
+                          fontWeight: '500',
+                        }}
+                        numberOfLines={1}
+                      >
+                        {done ? '✓' : '○'} {tk.title}
+                      </Text>
+                    );
+                  })}
+                  {todayTasks.length === 0 && (
                     <Text style={{ fontSize: 12, color: '#5F5E5A' }}>{tr('noTasks')}</Text>
                   )}
                 </View>
@@ -415,7 +433,7 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
             <HeartIcon heart={state.theme.heart} size={14} />
             <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '600' }}>
               {tr('todayShort')} {state.focus.todayFocusMin}
-              {tr('minUnit')} · {state.tasks.filter((t) => t.status !== 'completed').length} {tr('tabTodo')}
+              {tr('minUnit')} · {todayOpenCount} {tr('tabTodo')}
             </Text>
           </View>
         </View>
@@ -446,6 +464,14 @@ export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
   const normalizeAndDedupe = () => {
     updateState((p) => {
       const cleaned = dedupeReminderItems(p.dailyReminder.items, normalizeTimeString);
+      const prev = p.dailyReminder.items;
+      const unchanged =
+        cleaned.length === prev.length &&
+        cleaned.every(
+          (it, idx) =>
+            it.id === prev[idx].id && it.time === prev[idx].time && it.text === prev[idx].text,
+        );
+      if (unchanged) return p;
       return {
         ...p,
         dailyReminder: {
@@ -610,13 +636,18 @@ export const LanguageSheet: React.FC<SheetCommonProps> = ({
   </View>
 );
 
-export const LocalBackupSheet: React.FC<SheetCommonProps> = ({
+interface LocalBackupProps extends SheetCommonProps {
+  onResetStorageGuard?: () => void;
+}
+
+export const LocalBackupSheet: React.FC<LocalBackupProps> = ({
   state,
   todayKey,
   tr,
   updateState,
   setActiveSheet,
   showToast,
+  onResetStorageGuard,
 }) => {
   const bytes = JSON.stringify(state).length;
   const kbLabel = `${(bytes / 1024).toFixed(1)} KB`;
@@ -644,7 +675,8 @@ export const LocalBackupSheet: React.FC<SheetCommonProps> = ({
         return;
       }
       const parsed = JSON.parse(raw);
-      updateState(() => parsed);
+      if (onResetStorageGuard) onResetStorageGuard();
+      updateState(() => mergeHydratedState(parsed, todayKey));
       setActiveSheet(null);
       showToast(tr('backupRestoredToast'));
     } catch {
@@ -675,6 +707,7 @@ export const LocalBackupSheet: React.FC<SheetCommonProps> = ({
           style={s.settingRow}
           onPress={() => {
             const toastText = tr('restoredDefaultsToast');
+            if (onResetStorageGuard) onResetStorageGuard();
             updateState(() => createDefaultState(todayKey));
             setActiveSheet(null);
             showToast(toastText);

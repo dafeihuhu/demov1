@@ -25,39 +25,45 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
   trackFillColor = '#1A1A1A',
 }) => {
   const [trackWidth, setTrackWidth] = useState(240);
+  const trackWidthRef = useRef(240);
   const trackRef = useRef<View>(null);
   const trackXRef = useRef(0);
-  const onChangeRef = useRef(onChange);
-  const onChangeEndRef = useRef(onChangeEnd);
-  onChangeRef.current = onChange;
-  onChangeEndRef.current = onChangeEnd;
 
-  const clampAndSnap = (ratio: number) => {
+  const propsRef = useRef({ min, max, step, onChange, onChangeEnd });
+  propsRef.current = { min, max, step, onChange, onChangeEnd };
+
+  const computeSnapped = (ratio: number) => {
+    const { min: lo, max: hi, step: st } = propsRef.current;
     const r = Math.max(0, Math.min(1, ratio));
-    const raw = min + r * (max - min);
-    const snapped = Math.round(raw / step) * step;
-    const fixed = Number(snapped.toFixed(step < 1 ? 2 : 0));
-    return Math.max(min, Math.min(max, fixed));
+    const raw = lo + r * (hi - lo);
+    const snapped = Math.round(raw / st) * st;
+    const fixed = Number(snapped.toFixed(st < 1 ? 2 : 0));
+    return Math.max(lo, Math.min(hi, fixed));
   };
 
   const updateFromPageX = (pageX: number, finalize: boolean) => {
-    if (trackWidth <= 0) return;
-    const rel = (pageX - trackXRef.current) / trackWidth;
-    const v = clampAndSnap(rel);
-    onChangeRef.current(v);
-    if (finalize && onChangeEndRef.current) {
-      onChangeEndRef.current(v);
+    const w = trackWidthRef.current;
+    if (w <= 0) return;
+    const rel = (pageX - trackXRef.current) / w;
+    const v = computeSnapped(rel);
+    propsRef.current.onChange(v);
+    if (finalize && propsRef.current.onChangeEnd) {
+      propsRef.current.onChangeEnd(v);
     }
   };
 
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
         const px = evt.nativeEvent.pageX;
-        trackRef.current?.measureInWindow((x) => {
+        trackRef.current?.measureInWindow((x, _y, w) => {
           trackXRef.current = x;
+          if (w > 0) trackWidthRef.current = w;
           updateFromPageX(px, false);
         });
       },
@@ -65,6 +71,9 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
         updateFromPageX(evt.nativeEvent.pageX, false);
       },
       onPanResponderRelease: (evt) => {
+        updateFromPageX(evt.nativeEvent.pageX, true);
+      },
+      onPanResponderTerminate: (evt) => {
         updateFromPageX(evt.nativeEvent.pageX, true);
       },
     }),
@@ -81,7 +90,13 @@ export const SingleSlider: React.FC<SingleSliderProps> = ({
       <View
         ref={trackRef}
         style={styles.touchArea}
-        onLayout={(e: LayoutChangeEvent) => setTrackWidth(e.nativeEvent.layout.width)}
+        onLayout={(e: LayoutChangeEvent) => {
+          const w = e.nativeEvent.layout.width;
+          if (w > 0) {
+            trackWidthRef.current = w;
+            setTrackWidth(w);
+          }
+        }}
         {...panResponder.panHandlers}
       >
         <View style={styles.trackBg}>
@@ -115,55 +130,73 @@ export const DualRangeSlider: React.FC<DualRangeSliderProps> = ({
   onChangeEnd,
 }) => {
   const [trackWidth, setTrackWidth] = useState(260);
+  const trackWidthRef = useRef(260);
   const trackRef = useRef<View>(null);
   const trackXRef = useRef(0);
   const activeThumbRef = useRef<'start' | 'end'>('start');
-  const latestRef = useRef({ start, end });
-  latestRef.current = { start, end };
 
   const safeMax = Math.max(min + 1, max);
+  const propsRef = useRef({ min, safeMax, start, end, maxSpan, minSpan, onChange, onChangeEnd });
+  propsRef.current = { min, safeMax, start, end, maxSpan, minSpan, onChange, onChangeEnd };
 
   const pageXToSec = (pageX: number) => {
-    const ratio = Math.max(0, Math.min(1, (pageX - trackXRef.current) / Math.max(1, trackWidth)));
-    return Math.round((min + ratio * (safeMax - min)) * 10) / 10;
+    const { min: lo, safeMax: hi } = propsRef.current;
+    const w = Math.max(1, trackWidthRef.current);
+    const ratio = Math.max(0, Math.min(1, (pageX - trackXRef.current) / w));
+    return Math.round((lo + ratio * (hi - lo)) * 10) / 10;
   };
 
   const applyThumb = (pageX: number, finalize: boolean) => {
+    const {
+      min: lo,
+      safeMax: hi,
+      start: curS,
+      end: curE,
+      maxSpan: mxSpan,
+      minSpan: mnSpan,
+      onChange: handleChange,
+      onChangeEnd: handleChangeEnd,
+    } = propsRef.current;
+
     const sec = pageXToSec(pageX);
-    let nextS = latestRef.current.start;
-    let nextE = latestRef.current.end;
+    let nextS = curS;
+    let nextE = curE;
 
     if (activeThumbRef.current === 'start') {
-      nextS = Math.max(min, Math.min(sec, nextE - minSpan));
-      if (nextE - nextS > maxSpan) {
-        nextE = Math.min(safeMax, nextS + maxSpan);
+      nextS = Math.max(lo, Math.min(sec, nextE - mnSpan));
+      if (nextE - nextS > mxSpan) {
+        nextE = Math.min(hi, nextS + mxSpan);
       }
     } else {
-      nextE = Math.min(safeMax, Math.max(sec, nextS + minSpan));
-      if (nextE - nextS > maxSpan) {
-        nextS = Math.max(min, nextE - maxSpan);
+      nextE = Math.min(hi, Math.max(sec, nextS + mnSpan));
+      if (nextE - nextS > mxSpan) {
+        nextS = Math.max(lo, nextE - mxSpan);
       }
     }
 
     nextS = Number(nextS.toFixed(1));
     nextE = Number(nextE.toFixed(1));
-    onChange(nextS, nextE);
-    if (finalize && onChangeEnd) {
-      onChangeEnd(nextS, nextE);
+    handleChange(nextS, nextE);
+    if (finalize && handleChangeEnd) {
+      handleChangeEnd(nextS, nextE);
     }
   };
 
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
         const px = evt.nativeEvent.pageX;
-        trackRef.current?.measureInWindow((x) => {
+        trackRef.current?.measureInWindow((x, _y, w) => {
           trackXRef.current = x;
+          if (w > 0) trackWidthRef.current = w;
           const sec = pageXToSec(px);
-          const distStart = Math.abs(sec - latestRef.current.start);
-          const distEnd = Math.abs(sec - latestRef.current.end);
+          const distStart = Math.abs(sec - propsRef.current.start);
+          const distEnd = Math.abs(sec - propsRef.current.end);
           activeThumbRef.current = distStart <= distEnd ? 'start' : 'end';
           applyThumb(px, false);
         });
@@ -172,6 +205,9 @@ export const DualRangeSlider: React.FC<DualRangeSliderProps> = ({
         applyThumb(evt.nativeEvent.pageX, false);
       },
       onPanResponderRelease: (evt) => {
+        applyThumb(evt.nativeEvent.pageX, true);
+      },
+      onPanResponderTerminate: (evt) => {
         applyThumb(evt.nativeEvent.pageX, true);
       },
     }),
@@ -184,7 +220,13 @@ export const DualRangeSlider: React.FC<DualRangeSliderProps> = ({
     <View
       ref={trackRef}
       style={styles.touchArea}
-      onLayout={(e: LayoutChangeEvent) => setTrackWidth(e.nativeEvent.layout.width)}
+      onLayout={(e: LayoutChangeEvent) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0) {
+          trackWidthRef.current = w;
+          setTrackWidth(w);
+        }
+      }}
       {...panResponder.panHandlers}
     >
       <View style={styles.trackBg}>
@@ -226,7 +268,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   touchArea: {
-    height: 32,
+    height: 34,
     justifyContent: 'center',
   },
   trackBg: {
