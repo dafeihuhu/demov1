@@ -14,8 +14,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Run Engine & Locale Test Suite
-        run: node tests/engine.test.mjs
+      - name: Run Engine, Locale & UI Regression Test Suites
+        run: |
+          node tests/engine.test.mjs
+          node tests/ui-audit.test.mjs
 
   build-android-apk:
     name: Build Android Release APK

@@ -1,4 +1,4 @@
-// Expo Config Plugin: Configures iOS App Group, Kotlin 1.9.25, and Interactive Photo/Audio Widgets for Android & iOS
+// Expo Config Plugin: Configures iOS App Group, Kotlin 1.9.25, and Interactive Photo/Audio Widgets for Android 14+ & iOS 17+
 const fs = require('fs');
 const path = require('path');
 const {
@@ -12,6 +12,7 @@ const {
   withDangerousMod,
 } = require('@expo/config-plugins');
 
+// Android 14 (API 34) RemoteViews strictly whitelists FrameLayout/LinearLayout/ImageView/TextView (NO bare <View>)
 const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -20,18 +21,29 @@ const WIDGET_LAYOUT_XML = `<?xml version="1.0" encoding="utf-8"?>
     android:background="@drawable/demov1_widget_bg">
 
     <ImageView
+        android:id="@+id/widget_bg_tint"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:src="@drawable/demov1_widget_bg"
+        android:scaleType="fitXY"
+        android:contentDescription="@null" />
+
+    <ImageView
         android:id="@+id/widget_bg_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
-        android:visibility="gone" />
+        android:visibility="gone"
+        android:contentDescription="@null" />
 
-    <View
+    <ImageView
         android:id="@+id/widget_bg_scrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#78FFFFFF"
-        android:visibility="gone" />
+        android:src="@drawable/demov1_widget_scrim"
+        android:scaleType="fitXY"
+        android:visibility="gone"
+        android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -156,6 +168,13 @@ const WIDGET_BG_XML = `<?xml version="1.0" encoding="utf-8"?>
 </shape>
 `;
 
+const WIDGET_SCRIM_XML = `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#78FFFFFF" />
+    <corners android:radius="20dp" />
+</shape>
+`;
+
 const WIDGET_INFO_XML = `<?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="110dp"
@@ -182,6 +201,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -246,22 +266,31 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
 
-                if (soundId == "custom" && !customUri.isNullOrEmpty() && File(customUri).exists()) {
-                    val mp = MediaPlayer()
-                    mp.setAudioAttributes(attrs)
-                    mp.setDataSource(customUri)
-                    mp.prepare()
-                    val sMs = (startSec.coerceAtLeast(0.0) * 1000).toInt()
-                    val eMs = (endSec.coerceAtLeast(startSec + 0.3) * 1000).toInt()
-                    if (sMs > 0 && sMs < mp.duration) mp.seekTo(sMs)
-                    mp.setOnCompletionListener { stopPlayer() }
-                    mp.start()
-                    activePlayer = mp
-                    val durMs = (eMs - sMs).coerceIn(300, 30000).toLong()
-                    val r = Runnable { stopPlayer() }
-                    stopRunnable = r
-                    mainHandler.postDelayed(r, durMs)
-                    return
+                if (soundId == "custom" && !customUri.isNullOrEmpty()) {
+                    val normalizedPath = customUri.removePrefix("file://")
+                    val canUseFile = File(normalizedPath).exists()
+                    val isContentUri = customUri.startsWith("content://")
+                    if (canUseFile || isContentUri) {
+                        val mp = MediaPlayer()
+                        mp.setAudioAttributes(attrs)
+                        if (isContentUri) {
+                            mp.setDataSource(context.applicationContext, Uri.parse(customUri))
+                        } else {
+                            mp.setDataSource(normalizedPath)
+                        }
+                        mp.prepare()
+                        val sMs = (startSec.coerceAtLeast(0.0) * 1000).toInt()
+                        val eMs = (endSec.coerceAtLeast(startSec + 0.3) * 1000).toInt()
+                        if (sMs > 0 && sMs < mp.duration) mp.seekTo(sMs)
+                        mp.setOnCompletionListener { stopPlayer() }
+                        mp.start()
+                        activePlayer = mp
+                        val durMs = (eMs - sMs).coerceIn(300, 30000).toLong()
+                        val r = Runnable { stopPlayer() }
+                        stopRunnable = r
+                        mainHandler.postDelayed(r, durMs)
+                        return
+                    }
                 }
 
                 val resId = when (soundId) {
@@ -269,7 +298,15 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                     "celebrate" -> R.raw.demov1_celebrate
                     else -> R.raw.demov1_chime
                 }
-                val mp = MediaPlayer.create(context.applicationContext, resId) ?: return
+                val afd = context.applicationContext.resources.openRawResourceFd(resId) ?: return
+                val mp = MediaPlayer()
+                try {
+                    mp.setAudioAttributes(attrs)
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                } finally {
+                    afd.close()
+                }
+                mp.prepare()
                 mp.setOnCompletionListener { stopPlayer() }
                 mp.start()
                 activePlayer = mp
@@ -332,16 +369,17 @@ class Demov1WidgetProvider : AppWidgetProvider() {
 
         private fun decodeSampledBitmap(filePath: String, reqSize: Int = 512): Bitmap? {
             return try {
-                val f = File(filePath)
+                val clean = filePath.removePrefix("file://")
+                val f = File(clean)
                 if (!f.exists()) return null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(filePath, bounds)
+                BitmapFactory.decodeFile(clean, bounds)
                 var sample = 1
                 while (bounds.outWidth / sample > reqSize || bounds.outHeight / sample > reqSize) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                BitmapFactory.decodeFile(filePath, opts)
+                BitmapFactory.decodeFile(clean, opts)
             } catch (_: Exception) {
                 null
             }
@@ -373,6 +411,7 @@ class Demov1WidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.widget_tasks_container, View.GONE)
             views.setViewVisibility(R.id.widget_bg_image, View.GONE)
             views.setViewVisibility(R.id.widget_bg_scrim, View.GONE)
+            views.setViewVisibility(R.id.widget_bg_tint, View.VISIBLE)
 
             if (raw != null) {
                 try {
@@ -389,6 +428,7 @@ class Demov1WidgetProvider : AppWidgetProvider() {
                         val bmp = decodeSampledBitmap(bgImgPath, 512)
                         if (bmp != null) {
                             views.setImageViewBitmap(R.id.widget_bg_image, bmp)
+                            views.setViewVisibility(R.id.widget_bg_tint, View.GONE)
                             views.setViewVisibility(R.id.widget_bg_image, View.VISIBLE)
                             views.setViewVisibility(R.id.widget_bg_scrim, View.VISIBLE)
                             hasPhotoBg = true
@@ -451,7 +491,7 @@ class Demov1WidgetProvider : AppWidgetProvider() {
             val isDark = !hasPhotoBg && bgHex.equals("#1A1A1A", ignoreCase = true)
             if (!hasPhotoBg) {
                 try {
-                    views.setInt(R.id.widget_root, "setBackgroundColor", Color.parseColor(bgHex))
+                    views.setInt(R.id.widget_bg_tint, "setColorFilter", Color.parseColor(bgHex))
                 } catch (_: Exception) {}
             }
             val fgMain = Color.parseColor(if (isDark) "#FFFFFF" else "#1A1A1A")
@@ -525,6 +565,11 @@ class Demov1WidgetModule(private val reactContext: ReactApplicationContext) :
         } catch (_: Exception) {
             promise.resolve(false)
         }
+    }
+
+    @ReactMethod
+    fun syncWidgetCustomSound(fileName: String, filePath: String, promise: Promise) {
+        promise.resolve(true)
     }
 
     @ReactMethod
@@ -625,6 +670,8 @@ const IOS_WIDGET_SWIFT = `import WidgetKit
 import SwiftUI
 import AppIntents
 import AVFoundation
+import ImageIO
+import UIKit
 
 private let kAppGroupSuite = "group.com.demov1.app"
 private let kSnapshotKey = "snapshot_json"
@@ -636,6 +683,7 @@ struct Demov1WidgetTask: Codable, Identifiable {
     var done: Bool
     let soundId: String?
     let customSoundUri: String?
+    let customSoundFileName: String?
     let startSec: Double?
     let endSec: Double?
 }
@@ -667,11 +715,10 @@ struct PendingWidgetToggle: Codable {
     let done: Bool
 }
 
-private var widgetAudioPlayer: AVAudioPlayer?
-
 @available(iOS 17.0, *)
 struct ToggleDemov1TaskIntent: AppIntent {
     static var title: LocalizedStringResource = "Toggle Task"
+    static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Task ID")
     var taskId: String
@@ -690,11 +737,18 @@ struct ToggleDemov1TaskIntent: AppIntent {
 
         var toggledDone = false
         var playSoundId = "chime"
+        var customFileName: String? = nil
+        var startSec: Double = 0
+        var endSec: Double = 5
+
         for i in tasks.indices {
             if tasks[i].id == taskId {
                 tasks[i].done.toggle()
                 toggledDone = tasks[i].done
                 playSoundId = tasks[i].soundId ?? "chime"
+                customFileName = tasks[i].customSoundFileName
+                startSec = max(0, tasks[i].startSec ?? 0)
+                endSec = max(startSec + 0.3, tasks[i].endSec ?? (startSec + 5))
                 break
             }
         }
@@ -719,18 +773,41 @@ struct ToggleDemov1TaskIntent: AppIntent {
         WidgetCenter.shared.reloadAllTimelines()
 
         if toggledDone && playSoundId != "silent" {
-            let resName: String
-            switch playSoundId {
-            case "soft": resName = "soft"
-            case "celebrate": resName = "celebrate"
-            default: resName = "chime"
+            var soundUrl: URL? = nil
+            var isCustom = false
+
+            if playSoundId == "custom",
+               let fname = customFileName,
+               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: kAppGroupSuite) {
+                let candidate = container.appendingPathComponent("sounds").appendingPathComponent(fname)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    soundUrl = candidate
+                    isCustom = true
+                }
             }
-            if let url = Bundle.main.url(forResource: resName, withExtension: "wav") {
+
+            if soundUrl == nil {
+                let resName: String
+                switch playSoundId {
+                case "soft": resName = "soft"
+                case "celebrate": resName = "celebrate"
+                default: resName = "chime"
+                }
+                soundUrl = Bundle.main.url(forResource: resName, withExtension: "wav")
+            }
+
+            if let url = soundUrl {
                 try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
                 try? AVAudioSession.sharedInstance().setActive(true)
-                widgetAudioPlayer = try? AVAudioPlayer(contentsOf: url)
-                widgetAudioPlayer?.play()
-                try? await Task.sleep(nanoseconds: 750_000_000)
+                if let player = try? AVAudioPlayer(contentsOf: url) {
+                    if isCustom && startSec > 0 && startSec < player.duration {
+                        player.currentTime = startSec
+                    }
+                    player.play()
+                    let playSec = isCustom ? min(max(endSec - startSec, 0.35), 10.0) : 0.75
+                    try? await Task.sleep(nanoseconds: UInt64(playSec * 1_000_000_000))
+                    player.stop()
+                }
             }
         }
         return .result()
@@ -753,14 +830,27 @@ struct Demov1Provider: TimelineProvider {
         return try? JSONDecoder().decode(Demov1Snapshot.self, from: data)
     }
 
+    private func loadDownsampledImage(at url: URL, maxPixelSize: CGFloat = 640) -> UIImage? {
+        let sourceOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, sourceOpts) else { return nil }
+        let thumbOpts = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary
+        guard let cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts) else { return nil }
+        return UIImage(cgImage: cgImg)
+    }
+
     private func loadBgImage(_ snap: Demov1Snapshot?) -> UIImage? {
         guard snap?.desktopBgMode == "image",
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: kAppGroupSuite) else {
             return nil
         }
         let imgUrl = container.appendingPathComponent("widget_bg.jpg")
-        guard let data = try? Data(contentsOf: imgUrl) else { return nil }
-        return UIImage(data: data)
+        guard FileManager.default.fileExists(atPath: imgUrl.path) else { return nil }
+        return loadDownsampledImage(at: imgUrl, maxPixelSize: 640)
     }
 
     func placeholder(in context: Context) -> Demov1Entry {
@@ -788,6 +878,21 @@ private func colorFromHex(_ hex: String?) -> Color {
     let g = Double((int >> 8) & 0xFF) / 255.0
     let b = Double(int & 0xFF) / 255.0
     return Color(red: r, green: g, blue: b)
+}
+
+extension View {
+    @ViewBuilder
+    func demov1WidgetBackground<BG: View>(addLegacyPadding: Bool = true, @ViewBuilder background: () -> BG) -> some View {
+        if #available(iOS 17.0, *) {
+            self.containerBackground(for: .widget) {
+                background()
+            }
+        } else if addLegacyPadding {
+            self.padding(14).background(background())
+        } else {
+            self.background(background())
+        }
+    }
 }
 
 struct Demov1WidgetView: View {
@@ -821,66 +926,69 @@ struct Demov1WidgetView: View {
                 Text("\\(openCount) \\(lblTodo) · \\(focusMin)\\(lblMin)")
                     .font(.caption2)
             }
+            .demov1WidgetBackground(addLegacyPadding: false) {
+                Color.clear
+            }
         } else {
-            ZStack {
-                if let uiImg = entry.bgImage {
-                    Image(uiImage: uiImg)
-                        .resizable()
-                        .scaledToFill()
-                    Color.white.opacity(0.45)
-                } else {
-                    colorFromHex(bgHex)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(kind == "focus" ? "demov1 · \\(lblFocus)" : "demov1 · \\(lblTodo)")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(fgPrimary)
+                    Spacer()
+                    Text("\\(streak)\\(lblDays)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(fgMuted)
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(kind == "focus" ? "demov1 · \\(lblFocus)" : "demov1 · \\(lblTodo)")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(fgPrimary)
-                        Spacer()
-                        Text("\\(streak)\\(lblDays)")
-                            .font(.system(size: 11, weight: .semibold))
+                if kind == "focus" {
+                    Spacer()
+                    Text(String(format: "%02d:00", snap?.pomodoroMin ?? 25))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundColor(fgPrimary)
+                    Text("\\(lblToday) \\(focusMin)\\(lblMin)")
+                        .font(.system(size: 11))
+                        .foregroundColor(fgMuted)
+                    Spacer()
+                } else {
+                    if tasks.isEmpty {
+                        Text(lblEmpty)
+                            .font(.system(size: 12))
                             .foregroundColor(fgMuted)
-                    }
-
-                    if kind == "focus" {
-                        Spacer()
-                        Text(String(format: "%02d:00", snap?.pomodoroMin ?? 25))
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundColor(fgPrimary)
-                        Text("\\(lblToday) \\(focusMin)\\(lblMin)")
-                            .font(.system(size: 11))
-                            .foregroundColor(fgMuted)
-                        Spacer()
                     } else {
-                        if tasks.isEmpty {
-                            Text(lblEmpty)
-                                .font(.system(size: 12))
-                                .foregroundColor(fgMuted)
-                        } else {
-                            let limit = family == .systemLarge ? 5 : 3
-                            ForEach(tasks.prefix(limit)) { item in
-                                if #available(iOS 17.0, *) {
-                                    Button(intent: ToggleDemov1TaskIntent(taskId: item.id)) {
-                                        Text("\\(item.done ? "✓" : "○") \\(item.title)")
-                                            .font(.system(size: 12.5, weight: .medium))
-                                            .foregroundColor(item.done ? fgMuted : fgPrimary)
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
+                        let limit = family == .systemLarge ? 5 : 3
+                        ForEach(tasks.prefix(limit)) { item in
+                            if #available(iOS 17.0, *) {
+                                Button(intent: ToggleDemov1TaskIntent(taskId: item.id)) {
                                     Text("\\(item.done ? "✓" : "○") \\(item.title)")
                                         .font(.system(size: 12.5, weight: .medium))
                                         .foregroundColor(item.done ? fgMuted : fgPrimary)
                                         .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("\\(item.done ? "✓" : "○") \\(item.title)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(item.done ? fgMuted : fgPrimary)
+                                    .lineLimit(1)
                             }
                         }
-                        Spacer(minLength: 0)
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(14)
+            }
+            .demov1WidgetBackground {
+                if let uiImg = entry.bgImage {
+                    ZStack {
+                        Image(uiImage: uiImg)
+                            .resizable()
+                            .scaledToFill()
+                        Color.white.opacity(0.45)
+                    }
+                } else {
+                    colorFromHex(bgHex)
+                }
             }
         }
     }
@@ -945,6 +1053,19 @@ class Demov1WidgetModule: NSObject {
         resolve(true)
     }
 
+    @objc(syncWidgetCustomSound:filePath:resolver:rejecter:)
+    func syncWidgetCustomSound(_ fileName: String, filePath: String, resolver resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) {
+            let dir = container.appendingPathComponent("sounds", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dst = dir.appendingPathComponent(fileName)
+            let src = URL(fileURLWithPath: filePath)
+            try? FileManager.default.removeItem(at: dst)
+            try? FileManager.default.copyItem(at: src, to: dst)
+        }
+        resolve(true)
+    }
+
     @objc(consumePendingToggles:rejecter:)
     func consumePendingToggles(_ resolve: @escaping (Any?) -> Void, rejecter reject: @escaping (String?, String?, Error?) -> Void) {
         if let defaults = UserDefaults(suiteName: suiteName) {
@@ -966,6 +1087,10 @@ RCT_EXTERN_METHOD(syncWidgetData:(NSString *)snapshotJson
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(syncWidgetBgImage:(NSString *)filePath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(syncWidgetCustomSound:(NSString *)fileName
+                  filePath:(NSString *)filePath
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(consumePendingToggles:(RCTPromiseResolveBlock)resolve
@@ -1052,12 +1177,12 @@ module.exports = function withDemov1Native(config) {
       }
       fs.writeFileSync(path.join(layoutDir, 'demov1_widget.xml'), WIDGET_LAYOUT_XML, 'utf8');
       fs.writeFileSync(path.join(drawableDir, 'demov1_widget_bg.xml'), WIDGET_BG_XML, 'utf8');
+      fs.writeFileSync(path.join(drawableDir, 'demov1_widget_scrim.xml'), WIDGET_SCRIM_XML, 'utf8');
       fs.writeFileSync(path.join(xmlDir, 'demov1_widget_info.xml'), WIDGET_INFO_XML, 'utf8');
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetProvider.kt'), WIDGET_PROVIDER_KT, 'utf8');
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetModule.kt'), WIDGET_MODULE_KT, 'utf8');
       fs.writeFileSync(path.join(javaDir, 'Demov1WidgetPackage.kt'), WIDGET_PACKAGE_KT, 'utf8');
 
-      // Copy built-in WAV sounds into res/raw so Android widget can play them directly on task check-off
       for (const sName of ['chime', 'soft', 'celebrate']) {
         const srcWav = path.join(projRoot, 'assets', 'sounds', `${sName}.wav`);
         if (fs.existsSync(srcWav)) {
@@ -1119,7 +1244,6 @@ module.exports = function withDemov1Native(config) {
     const appName = mod.modRequest.projectName || 'demov1';
     const mainTarget = project.getFirstTarget();
 
-    // Add Swift/ObjC bridge files to main app target (Expo's main app group has no 'path', so prefix with appName)
     const appGroupKey = project.findPBXGroupKey({ name: appName }) || project.getFirstProject().firstProject.mainGroup;
     if (!project.hasFile(`${appName}/Demov1WidgetBridge.swift`)) {
       project.addSourceFile(`${appName}/Demov1WidgetBridge.swift`, { target: mainTarget.uuid }, appGroupKey);
@@ -1128,7 +1252,6 @@ module.exports = function withDemov1Native(config) {
       project.addSourceFile(`${appName}/Demov1WidgetBridge.m`, { target: mainTarget.uuid }, appGroupKey);
     }
 
-    // Add Demov1Widget WidgetKit app_extension target once
     const existingTarget = project.pbxTargetByName('Demov1Widget');
     if (!existingTarget) {
       const widgetTarget = project.addTarget('Demov1Widget', 'app_extension', 'Demov1Widget', 'com.demov1.app.widget');
@@ -1142,7 +1265,12 @@ module.exports = function withDemov1Native(config) {
 
       project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', widgetTarget.uuid);
       project.addSourceFile('Demov1Widget.swift', { target: widgetTarget.uuid }, widgetGroup.uuid);
-      project.addBuildPhase(['WidgetKit.framework', 'SwiftUI.framework', 'AVFoundation.framework', 'AppIntents.framework'], 'PBXFrameworksBuildPhase', 'Frameworks', widgetTarget.uuid);
+      project.addBuildPhase(
+        ['WidgetKit.framework', 'SwiftUI.framework', 'AVFoundation.framework', 'AppIntents.framework', 'ImageIO.framework'],
+        'PBXFrameworksBuildPhase',
+        'Frameworks',
+        widgetTarget.uuid
+      );
       project.addBuildPhase(
         ['Demov1Widget/chime.wav', 'Demov1Widget/soft.wav', 'Demov1Widget/celebrate.wav'],
         'PBXResourcesBuildPhase',

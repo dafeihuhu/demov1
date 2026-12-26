@@ -232,6 +232,10 @@
   "listLife": "Daily Life",
   "listStudy": "Learning",
   "pickTimeTitle": "Select Time",
+  "pickDateTitle": "Select Date",
+  "invalidDateToast": "Please select a valid date (YYYY-MM-DD)",
+  "startFreeTrial": "Start 3-Day Free Trial",
+  "freeTrialTag": "3-Day Free Trial",
   "widgetBgImageBtn": "Custom Photo Background",
   "widgetClearBgBtn": "Clear Photo",
   "doneBtn": "Done"

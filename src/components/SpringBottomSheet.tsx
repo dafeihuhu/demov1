@@ -87,7 +87,7 @@ export const SpringBottomSheet: React.FC<SpringBottomSheetProps> = ({
     <View style={styles.overlay} pointerEvents={visible ? 'auto' : 'none'}>
       <KeyboardAvoidingView
         style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <Pressable
           style={StyleSheet.absoluteFill}

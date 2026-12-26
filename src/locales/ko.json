@@ -232,6 +232,10 @@
   "listLife": "일상",
   "listStudy": "학습",
   "pickTimeTitle": "시간 선택",
+  "pickDateTitle": "날짜 선택",
+  "invalidDateToast": "올바른 날짜를 선택해 주세요 (YYYY-MM-DD)",
+  "startFreeTrial": "3일 무료 체험 시작",
+  "freeTrialTag": "3일 무료 체험",
   "widgetBgImageBtn": "사용자 지정 배경 이미지",
   "widgetClearBgBtn": "배경 이미지 지우기",
   "doneBtn": "완료"

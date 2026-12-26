@@ -232,6 +232,10 @@
   "listLife": "日常陪伴",
   "listStudy": "學習成長",
   "pickTimeTitle": "選擇時間",
+  "pickDateTitle": "選擇日期",
+  "invalidDateToast": "請輸入有效日期（YYYY-MM-DD）",
+  "startFreeTrial": "開啟 3 天免費試用",
+  "freeTrialTag": "3天免費試用",
   "widgetBgImageBtn": "自訂背景圖",
   "widgetClearBgBtn": "清除背景圖",
   "doneBtn": "完成"

@@ -85,6 +85,7 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
   onSaveTask,
   onDeleteTask,
   onOpenSoundManager,
+  openDateModal,
   openTimeModal,
   playSoundById,
   showToast,
@@ -147,12 +148,18 @@ export const TaskEditorSheet: React.FC<TaskEditorProps> = ({
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={s.fieldLabel}>{tr('date')}</Text>
-          <TextInput
-            style={s.fieldInput}
-            value={draft.date}
-            onChangeText={(v) => setDraft((p) => ({ ...p, date: v }))}
-            placeholder="YYYY-MM-DD"
-          />
+          <TouchableOpacity
+            style={[s.fieldInput, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
+            onPress={() => {
+              Keyboard.dismiss();
+              openDateModal(draft.date, (dk) => setDraft((p) => ({ ...p, date: dk })));
+            }}
+          >
+            <Text style={{ fontSize: 14, color: '#1A1A1A', fontVariant: ['tabular-nums'] }}>
+              {draft.date || 'YYYY-MM-DD'}
+            </Text>
+            <Text style={{ fontSize: 12, color: '#818B82' }}>▾</Text>
+          </TouchableOpacity>
         </View>
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={s.fieldLabel}>{tr('timeOpt')}</Text>

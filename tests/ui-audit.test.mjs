@@ -89,16 +89,30 @@ assert.equal(appJson.expo.android.softwareKeyboardLayoutMode, 'pan', 'app.json a
 // Regression checks for Redmi K70 & iPhone device-discovered issues
 const todoSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'TodoSheets.tsx'), 'utf8');
 const mediaSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'MediaSheets.tsx'), 'utf8');
+const settingsSheetSrc = fs.readFileSync(path.join(root, 'src', 'sheets', 'SettingsSheets.tsx'), 'utf8');
 const pluginSrc = fs.readFileSync(path.join(root, 'plugins', 'withDemov1Native.js'), 'utf8');
+const persistenceSrc = fs.readFileSync(path.join(root, 'src', 'core', 'persistence.ts'), 'utf8');
+const dateModalSrc = fs.readFileSync(path.join(root, 'src', 'components', 'WheelDateModal.tsx'), 'utf8');
 assert.ok(todoSheetSrc.includes('Array.isArray(rawWeekdays)'), 'TaskEditorSheet must guard weekdays array to prevent crash');
 assert.ok(todoSheetSrc.includes("tr('spectrum')") && todoSheetSrc.includes('onChangeEnd'), 'HeartColorSheet must have Spectrum mode and onChangeEnd recentColors');
-assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,') && mediaSheetSrc.includes('height: 260'), 'ThemeBgSheet solid tiles & 393:852 preview must use explicit height');
+assert.ok(!mediaSheetSrc.includes('aspectRatio: 1,') && mediaSheetSrc.includes('height: 184'), 'ThemeBgSheet solid tiles & compact phone preview must use explicit height (D9)');
 assert.ok(pluginSrc.includes('Demov1WidgetProvider') && pluginSrc.includes('Demov1WidgetPackage'), 'Config plugin must register Android AppWidgetProvider & NativeModule');
 assert.ok(pluginSrc.includes('com.apple.widgetkit-extension') && pluginSrc.includes('Demov1WidgetBridge'), 'Config plugin must register iOS WidgetKit extension & App Group bridge');
 assert.ok(pluginSrc.includes('ACTION_TOGGLE_TASK') && pluginSrc.includes('ToggleDemov1TaskIntent'), 'Widgets must support interactive task toggle + sound playback');
 assert.ok(pluginSrc.includes('widget_bg_image') && pluginSrc.includes('widget_bg.jpg'), 'Widgets must support custom photo background');
+assert.ok(!pluginSrc.includes('<View\n        android:id="@+id/widget_bg_scrim"') && !pluginSrc.includes('<View '), 'D2: Android RemoteViews layout must NOT use bare <View>');
+assert.ok(pluginSrc.includes('openRawResourceFd(resId)') && pluginSrc.includes('setAudioAttributes(attrs)'), 'D2: Android widget must apply AudioAttributes to built-in sounds');
+assert.ok(pluginSrc.includes('containerBackground(for: .widget)') && pluginSrc.includes('CGImageSourceCreateThumbnailAtIndex'), 'iOS 17+ WidgetKit must adopt containerBackground and downsample background photo');
+assert.ok(pluginSrc.includes('syncWidgetCustomSound') && pluginSrc.includes('openAppWhenRun: Bool = false'), 'iOS Widget must support custom sound sync and in-place toggle');
 assert.ok(typesSrc.includes("list.id === 'list-daily'"), 'getListDisplayName must map list-daily');
 assert.ok(mediaSheetSrc.includes('returnKeyType="done"') && mediaSheetSrc.includes('Keyboard.dismiss()'), 'SoundTrimSheet must dismiss keyboard cleanly');
+assert.ok(persistenceSrc.includes('enqueuePersistAppState') && appSrc.includes('isHydratedRef.current'), 'D1: Persistence must be serialized and guarded by isHydratedRef');
+assert.ok(appSrc.includes('reconcileFocusTimer') && appSrc.includes('computeFocusElapsedSeconds'), 'D3: Focus timer must use wall-clock timestamps & settle across background/kill');
+assert.ok(!dateModalSrc.includes('<Modal') && todoSheetSrc.includes('openDateModal') && appSrc.includes('isValidDateKey'), 'D4: Task Date must use WheelDateModal + strict isValidDateKey validation');
+assert.ok(settingsSheetSrc.includes("tr('startFreeTrial')") && settingsSheetSrc.includes("tr('freeTrialTag')"), 'D5: Free-state Paywall CTA must use action copy startFreeTrial');
+assert.ok(settingsSheetSrc.includes('dedupeReminderItems') && settingsSheetSrc.includes("Keyboard.addListener('keyboardDidHide'"), 'D7: DailyReminderSheet must normalize & dedupe on keyboard hide');
+assert.ok(appSrc.includes('countdownPillSlot') && sheetCompSrc.includes("Platform.OS === 'ios' ? 'padding' : undefined"), 'D8: Countdown pill must reserve fixed slot & Android sheet avoids double-shift');
+assert.ok(appSrc.includes('statusBarStyle'), 'D9: StatusBar must adapt to dark backgrounds');
 
 // Verify 3 built-in WAV files exist & have valid RIFF/WAVE headers
 for (const wavName of ['chime.wav', 'soft.wav', 'celebrate.wav']) {

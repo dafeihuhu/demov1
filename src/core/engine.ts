@@ -113,6 +113,8 @@ export interface AppState {
     customCountdownMin: number;
     secondsLeft: number;
     elapsedSeconds: number;
+    startedAtTs?: number | null;
+    accumulatedSec?: number;
     todayFocusMin: number;
     weekFocusMin: number;
     musicMode: 'mute' | 'tick' | 'custom';
@@ -174,6 +176,23 @@ export const STORE_PRICES = {
 
 export function formatDateKey(d: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function isValidDateKey(raw: string | null | undefined): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < 1970 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, mo - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+}
+
+export function getDaysInMonth(year: number, month1To12: number): number {
+  return new Date(year, month1To12, 0).getDate();
 }
 
 export function offsetDateKey(days: number, baseDate: Date = new Date()): string {
@@ -308,6 +327,8 @@ export function createDefaultState(todayKey: string = formatDateKey()): AppState
       customCountdownMin: 18,
       secondsLeft: 25 * 60,
       elapsedSeconds: 0,
+      startedAtTs: null,
+      accumulatedSec: 0,
       todayFocusMin: 25,
       weekFocusMin: 110,
       musicMode: 'mute',
@@ -542,4 +563,133 @@ export function formatRepeatTag(task: TaskItem, langSetting: LangSetting = 'syst
     return (rc.weekdays || []).map((i) => wds[i] || '').filter(Boolean).join(' ');
   }
   return String(t('repeat', langSetting));
+}
+
+// ==================== Wall-Clock Focus Timer Engine (Drift-Free & Process-Kill Resilient) ====================
+export function getFocusTotalSeconds(focus: AppState['focus']): number {
+  if (focus.mode === 'countdown') return Math.max(1, focus.customCountdownMin) * 60;
+  if (focus.phase === 'shortBreak') return Math.max(1, focus.shortBreakMin) * 60;
+  return Math.max(1, focus.pomodoroMin) * 60;
+}
+
+export function computeFocusElapsedSeconds(focus: AppState['focus'], nowTs: number = Date.now()): number {
+  const base = Math.max(0, Math.floor(focus.accumulatedSec ?? focus.elapsedSeconds ?? 0));
+  if (!focus.running || !focus.startedAtTs) {
+    return base;
+  }
+  const deltaSec = Math.max(0, Math.floor((nowTs - focus.startedAtTs) / 1000));
+  return base + deltaSec;
+}
+
+export function reconcileFocusTimer(
+  state: AppState,
+  nowTs: number = Date.now(),
+): { nextState: AppState; justCompleted: boolean; elapsedSec: number } {
+  const f = state.focus;
+  const elapsedSec = computeFocusElapsedSeconds(f, nowTs);
+  if (!f.running) {
+    return { nextState: state, justCompleted: false, elapsedSec };
+  }
+  if (f.mode === 'countup') {
+    return { nextState: state, justCompleted: false, elapsedSec };
+  }
+  const totalSec = getFocusTotalSeconds(f);
+  if (elapsedSec < totalSec) {
+    return { nextState: state, justCompleted: false, elapsedSec };
+  }
+  const minsEarned = Math.max(1, Math.round(totalSec / 60));
+  const earnedFocus = f.phase === 'focus' ? minsEarned : 0;
+  const nextPhase: 'focus' | 'shortBreak' =
+    f.mode === 'pomodoro' ? (f.phase === 'focus' ? 'shortBreak' : 'focus') : 'focus';
+
+  return {
+    justCompleted: true,
+    elapsedSec: 0,
+    nextState: {
+      ...state,
+      focus: {
+        ...f,
+        running: false,
+        startedAtTs: null,
+        accumulatedSec: 0,
+        elapsedSeconds: 0,
+        todayFocusMin: f.todayFocusMin + earnedFocus,
+        weekFocusMin: f.weekFocusMin + earnedFocus,
+        phase: nextPhase,
+      },
+    },
+  };
+}
+
+// ==================== Safe Deep Hydration Merge & Reminder Deduplication ====================
+export function mergeHydratedState(raw: Partial<AppState> | null | undefined, todayKey: string = formatDateKey()): AppState {
+  const def = createDefaultState(todayKey);
+  if (!raw || typeof raw !== 'object') return def;
+
+  const rawTheme = raw.theme || ({} as Partial<AppState['theme']>);
+  const rawFocus = raw.focus || ({} as Partial<AppState['focus']>);
+  const rawWidgets = raw.widgets || ({} as Partial<AppState['widgets']>);
+
+  return {
+    ...def,
+    ...raw,
+    auth: { ...def.auth, ...(raw.auth || {}) },
+    entitlement: { ...def.entitlement, ...(raw.entitlement || {}) },
+    prefs: { ...def.prefs, ...(raw.prefs || {}) },
+    dailyReminder: {
+      ...def.dailyReminder,
+      ...(raw.dailyReminder || {}),
+      items: Array.isArray(raw.dailyReminder?.items) ? raw.dailyReminder.items : def.dailyReminder.items,
+    },
+    theme: {
+      ...def.theme,
+      ...rawTheme,
+      heart: { ...def.theme.heart, ...(rawTheme.heart || {}) },
+      page: {
+        ...def.theme.page,
+        ...(rawTheme.page || {}),
+        gallery: Array.isArray(rawTheme.page?.gallery) ? rawTheme.page.gallery : def.theme.page.gallery,
+      },
+      recentColors: Array.isArray(rawTheme.recentColors) ? rawTheme.recentColors : def.theme.recentColors,
+      customBackgroundColors: Array.isArray(rawTheme.customBackgroundColors)
+        ? rawTheme.customBackgroundColors
+        : def.theme.customBackgroundColors,
+    },
+    lists: Array.isArray(raw.lists) && raw.lists.length > 0 ? raw.lists : def.lists,
+    tasks: Array.isArray(raw.tasks) ? raw.tasks : def.tasks,
+    customSounds: Array.isArray(raw.customSounds) ? raw.customSounds : def.customSounds,
+    habitPresets: Array.isArray(raw.habitPresets) ? raw.habitPresets : def.habitPresets,
+    completionEvents: Array.isArray(raw.completionEvents) ? raw.completionEvents : def.completionEvents,
+    focus: {
+      ...def.focus,
+      ...rawFocus,
+      portholeTheme: { ...def.focus.portholeTheme, ...(rawFocus.portholeTheme || {}) },
+      tags: Array.isArray(rawFocus.tags) ? rawFocus.tags : def.focus.tags,
+      startedAtTs: typeof rawFocus.startedAtTs === 'number' ? rawFocus.startedAtTs : null,
+      accumulatedSec:
+        typeof rawFocus.accumulatedSec === 'number'
+          ? rawFocus.accumulatedSec
+          : typeof rawFocus.elapsedSeconds === 'number'
+          ? rawFocus.elapsedSeconds
+          : 0,
+    },
+    widgets: { ...def.widgets, ...rawWidgets },
+  };
+}
+
+export function dedupeReminderItems(
+  items: AppState['dailyReminder']['items'],
+  normalizeTime: (raw: string) => string,
+): AppState['dailyReminder']['items'] {
+  const seen = new Set<string>();
+  const out: AppState['dailyReminder']['items'] = [];
+  for (const it of items) {
+    const normalizedTime = normalizeTime(it.time || '09:00') || '09:00';
+    const text = (it.text || '').trim();
+    const key = `${normalizedTime}::${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...it, time: normalizedTime });
+  }
+  return out;
 }

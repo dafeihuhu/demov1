@@ -232,6 +232,10 @@
   "listLife": "Alltag",
   "listStudy": "Lernen",
   "pickTimeTitle": "Uhrzeit wählen",
+  "pickDateTitle": "Datum wählen",
+  "invalidDateToast": "Bitte gültiges Datum wählen (YYYY-MM-DD)",
+  "startFreeTrial": "3 Tage kostenlos testen",
+  "freeTrialTag": "3 Tage gratis",
   "widgetBgImageBtn": "Eigenes Hintergrundbild",
   "widgetClearBgBtn": "Bild entfernen",
   "doneBtn": "Fertig"

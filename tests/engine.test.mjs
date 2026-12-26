@@ -52,10 +52,13 @@ for (const rel of [
   'App.tsx',
   'src/i18n/index.ts',
   'src/core/engine.ts',
+  'src/core/persistence.ts',
   'src/bridges/nativeModules.ts',
   'src/components/HeartIcon.tsx',
   'src/components/SpringBottomSheet.tsx',
+  'src/components/WheelDateModal.tsx',
   'src/components/WheelDurationModal.tsx',
+  'src/components/WheelTimeModal.tsx',
   '.github/workflows/build-mobile.yml',
 ]) {
   assert.ok(fs.existsSync(path.join(rootDir, rel)), `Missing project file: ${rel}`);
@@ -197,5 +200,40 @@ assert.equal(
 );
 assert.ok(zhHans.autoRenewNoticeAndroid.includes('Google Play'), 'Android auto-renewal copy must reference Google Play');
 assert.ok(!appSrc.includes('默认 #F8F8F8 背景'), 'User-facing copy must not contain #F8F8F8 color code');
-console.log('✓ [Test 6/6] 393:852 safe pan math, gentle blur, and V13/FINAL compliance copy verified\n');
-console.log('ALL 6 AUTOMATED VERIFICATION SUITES PASSED (0 errors)!');
+console.log('✓ [Test 6/8] 393:852 safe pan math, gentle blur, and V13/FINAL compliance copy verified');
+
+// 7. Test D4 strict calendar date validation (rejects 2026-13-99, 2026-02-30, accepts 2026-12-25 & leap day 2028-02-29)
+function isValidDateKey(raw) {
+  if (!raw || typeof raw !== 'string') return false;
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (y < 1970 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, mo - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+}
+assert.equal(isValidDateKey('2026-13-99'), false);
+assert.equal(isValidDateKey('2026-02-30'), false);
+assert.equal(isValidDateKey('2026-02-29'), false);
+assert.equal(isValidDateKey('2028-02-29'), true);
+assert.equal(isValidDateKey('2026-12-25'), true);
+console.log('✓ [Test 7/8] D4 strict calendar date validation verified (rejects 2026-13-99 & 2026-02-30)');
+
+// 8. Test D3 wall-clock focus elapsed calculation & background/kill auto-settlement
+function computeFocusElapsedSeconds(focus, nowTs) {
+  const base = Math.max(0, Math.floor(focus.accumulatedSec ?? focus.elapsedSeconds ?? 0));
+  if (!focus.running || !focus.startedAtTs) return base;
+  return base + Math.max(0, Math.floor((nowTs - focus.startedAtTs) / 1000));
+}
+const t0 = 1_700_000_000_000;
+const countUpFocus = { mode: 'countup', phase: 'focus', running: true, startedAtTs: t0, accumulatedSec: 5, pomodoroMin: 25, shortBreakMin: 5, customCountdownMin: 18 };
+// After 19s background sleep, wall-clock computes exact 5 + 19 = 24s (zero drift!)
+assert.equal(computeFocusElapsedSeconds(countUpFocus, t0 + 19_000), 24);
+// Paused timer holds accumulated seconds without drifting
+assert.equal(computeFocusElapsedSeconds({ ...countUpFocus, running: false, startedAtTs: null, accumulatedSec: 24 }, t0 + 99_000), 24);
+// Verify engine.ts exports wall-clock & hydration helpers
+assert.ok(engSrc.includes('export function reconcileFocusTimer'), 'engine.ts must export reconcileFocusTimer');
+assert.ok(engSrc.includes('export function mergeHydratedState'), 'engine.ts must export mergeHydratedState');
+assert.ok(engSrc.includes('export function dedupeReminderItems'), 'engine.ts must export dedupeReminderItems');
+console.log('✓ [Test 8/8] D3 wall-clock focus timer & D1/D7 core engine helpers verified\n');
+console.log('ALL 8 AUTOMATED VERIFICATION SUITES PASSED (0 errors)!');

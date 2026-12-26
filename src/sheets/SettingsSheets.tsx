@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Keyboard, Linking, Platform, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as Sharing from 'expo-sharing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState, createDefaultState, STORE_PRICES } from '../core/engine';
+import { AppState, createDefaultState, dedupeReminderItems, STORE_PRICES } from '../core/engine';
 import { activateProSubscription, normalizeTimeString, requestPinAndroidWidget, saveWidgetBackgroundImage } from '../bridges/nativeModules';
 import { LANGUAGE_OPTIONS } from '../i18n';
 import { CheckIcon, ChevronRightIcon, TrashIcon, UploadIcon } from '../components/Icons';
@@ -155,7 +155,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
         const info = prices[pl];
         const subtitle =
           pl === 'annual'
-            ? `${tr('trialActive')}${tr('freeTrialNoCharge')} → ${prices.annual.price}${tr('perYear')}`
+            ? `${tr('freeTrialTag')}${tr('freeTrialNoCharge')} → ${prices.annual.price}${tr('perYear')}`
             : pl === 'lifetime'
             ? tr('oneTimePurchase')
             : tr('perMonth');
@@ -195,7 +195,7 @@ export const PaywallSheet: React.FC<SheetCommonProps> = ({
           {isFullPro
             ? tr('alreadyProBtn')
             : selectedPlan === 'annual' && !state.entitlement.trialUsed
-            ? tr('trialActive')
+            ? tr('startFreeTrial')
             : tr('upgradePro')}
         </Text>
       </TouchableOpacity>
@@ -424,115 +424,160 @@ export const WidgetsSheet: React.FC<SheetCommonProps> = ({
   );
 };
 
+const DEFAULT_REMINDER_SLOTS = [
+  '20:00',
+  '21:00',
+  '08:00',
+  '12:00',
+  '18:00',
+  '09:00',
+  '10:00',
+  '14:00',
+  '16:00',
+  '22:00',
+];
+
 export const DailyReminderSheet: React.FC<SheetCommonProps> = ({
   state,
   tr,
   updateState,
   showToast,
-}) => (
-  <View style={s.gap12}>
-    <View style={s.whiteCard}>
-      <View style={[s.settingRow, s.settingRowLast]}>
-        <Text style={s.settingLabel}>{tr('dailyReminder')}</Text>
-        <Switch
-          value={state.dailyReminder.enabled}
-          trackColor={{ false: '#D8DCD6', true: '#356A5C' }}
-          onValueChange={(val) => {
-            updateState((p) => ({ ...p, dailyReminder: { ...p.dailyReminder, enabled: val } }));
-            if (val) showToast(tr('reminderEnabledToast'));
+}) => {
+  const normalizeAndDedupe = () => {
+    updateState((p) => {
+      const cleaned = dedupeReminderItems(p.dailyReminder.items, normalizeTimeString);
+      return {
+        ...p,
+        dailyReminder: {
+          ...p.dailyReminder,
+          items: cleaned,
+        },
+      };
+    });
+  };
+
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => {
+      normalizeAndDedupe();
+    });
+    return () => sub.remove();
+  }, []);
+
+  return (
+    <View style={s.gap12}>
+      <View style={s.whiteCard}>
+        <View style={[s.settingRow, s.settingRowLast]}>
+          <Text style={s.settingLabel}>{tr('dailyReminder')}</Text>
+          <Switch
+            value={state.dailyReminder.enabled}
+            trackColor={{ false: '#D8DCD6', true: '#356A5C' }}
+            onValueChange={(val) => {
+              updateState((p) => ({
+                ...p,
+                dailyReminder: {
+                  ...p.dailyReminder,
+                  enabled: val,
+                  items: dedupeReminderItems(p.dailyReminder.items, normalizeTimeString),
+                },
+              }));
+              if (val) showToast(tr('reminderEnabledToast'));
+            }}
+          />
+        </View>
+      </View>
+
+      <View style={s.whiteCard}>
+        {state.dailyReminder.items.map((item) => (
+          <View key={item.id} style={s.settingRow}>
+            <TextInput
+              style={{ flex: 1, fontSize: 14, color: '#1A1A1A', paddingRight: 8 }}
+              value={item.text}
+              onChangeText={(txt) =>
+                updateState((p) => ({
+                  ...p,
+                  dailyReminder: {
+                    ...p.dailyReminder,
+                    items: p.dailyReminder.items.map((it) =>
+                      it.id === item.id ? { ...it, text: txt } : it,
+                    ),
+                  },
+                }))
+              }
+              onBlur={normalizeAndDedupe}
+            />
+            <TextInput
+              style={localStyles.timeInput}
+              value={item.time}
+              placeholder="09:00"
+              returnKeyType="done"
+              onChangeText={(tm) =>
+                updateState((p) => ({
+                  ...p,
+                  dailyReminder: {
+                    ...p.dailyReminder,
+                    items: p.dailyReminder.items.map((it) =>
+                      it.id === item.id ? { ...it, time: tm } : it,
+                    ),
+                  },
+                }))
+              }
+              onBlur={normalizeAndDedupe}
+              onSubmitEditing={() => {
+                Keyboard.dismiss();
+                normalizeAndDedupe();
+              }}
+            />
+            <TouchableOpacity
+              hitSlop={8}
+              style={{ marginLeft: 8 }}
+              onPress={() =>
+                updateState((p) => ({
+                  ...p,
+                  dailyReminder: {
+                    ...p.dailyReminder,
+                    items: p.dailyReminder.items.filter((it) => it.id !== item.id),
+                  },
+                }))
+              }
+            >
+              <TrashIcon size={15} color="#E24B4A" />
+            </TouchableOpacity>
+          </View>
+        ))}
+        <TouchableOpacity
+          style={[s.settingRow, s.settingRowLast]}
+          onPress={() => {
+            Keyboard.dismiss();
+            updateState((p) => {
+              const cleaned = dedupeReminderItems(p.dailyReminder.items, normalizeTimeString);
+              const defaultMsg = tr('reminderDefaultMsg');
+              const usedTimes = new Set(
+                cleaned
+                  .filter((it) => (it.text || '').trim() === defaultMsg.trim())
+                  .map((it) => it.time),
+              );
+              const nextSlot =
+                DEFAULT_REMINDER_SLOTS.find((slot) => !usedTimes.has(slot)) ||
+                `${String((8 + cleaned.length) % 24).padStart(2, '0')}:30`;
+              return {
+                ...p,
+                dailyReminder: {
+                  ...p.dailyReminder,
+                  items: [
+                    ...cleaned,
+                    { id: 'rem-' + Date.now(), text: defaultMsg, time: nextSlot },
+                  ],
+                },
+              };
+            });
           }}
-        />
+        >
+          <Text style={[s.settingLabel, { color: '#356A5C' }]}>{tr('addReminder')}</Text>
+        </TouchableOpacity>
       </View>
     </View>
-
-    <View style={s.whiteCard}>
-      {state.dailyReminder.items.map((item) => (
-        <View key={item.id} style={s.settingRow}>
-          <TextInput
-            style={{ flex: 1, fontSize: 14, color: '#1A1A1A', paddingRight: 8 }}
-            value={item.text}
-            onChangeText={(txt) =>
-              updateState((p) => ({
-                ...p,
-                dailyReminder: {
-                  ...p.dailyReminder,
-                  items: p.dailyReminder.items.map((it) =>
-                    it.id === item.id ? { ...it, text: txt } : it,
-                  ),
-                },
-              }))
-            }
-          />
-          <TextInput
-            style={localStyles.timeInput}
-            value={item.time}
-            placeholder="09:00"
-            onChangeText={(tm) =>
-              updateState((p) => ({
-                ...p,
-                dailyReminder: {
-                  ...p.dailyReminder,
-                  items: p.dailyReminder.items.map((it) =>
-                    it.id === item.id ? { ...it, time: tm } : it,
-                  ),
-                },
-              }))
-            }
-            onBlur={() =>
-              updateState((p) => ({
-                ...p,
-                dailyReminder: {
-                  ...p.dailyReminder,
-                  items: p.dailyReminder.items.map((it) =>
-                    it.id === item.id
-                      ? { ...it, time: normalizeTimeString(it.time) || '09:00' }
-                      : it,
-                  ),
-                },
-              }))
-            }
-          />
-          <TouchableOpacity
-            hitSlop={8}
-            style={{ marginLeft: 8 }}
-            onPress={() =>
-              updateState((p) => ({
-                ...p,
-                dailyReminder: {
-                  ...p.dailyReminder,
-                  items: p.dailyReminder.items.filter((it) => it.id !== item.id),
-                },
-              }))
-            }
-          >
-            <TrashIcon size={15} color="#E24B4A" />
-          </TouchableOpacity>
-        </View>
-      ))}
-      <TouchableOpacity
-        style={[s.settingRow, s.settingRowLast]}
-        onPress={() => {
-          Keyboard.dismiss();
-          updateState((p) => ({
-            ...p,
-            dailyReminder: {
-              ...p.dailyReminder,
-              items: [
-                ...p.dailyReminder.items.map((it) => ({
-                  ...it,
-                  time: normalizeTimeString(it.time) || '09:00',
-                })),
-                { id: 'rem-' + Date.now(), text: tr('reminderDefaultMsg'), time: '20:00' },
-              ],
-            },
-          }));
-        }}
-      >
-        <Text style={[s.settingLabel, { color: '#356A5C' }]}>{tr('addReminder')}</Text>
-      </TouchableOpacity>
-    </View>
-  </View>
-);
+  );
+};
 
 export const LanguageSheet: React.FC<SheetCommonProps> = ({
   state,

@@ -256,6 +256,57 @@ export async function playTrimmedAudioRange(uri: string, startSec: number = 0, e
   } catch {}
 }
 
+// ==================== Permanent Local Media Storage (Zero Base64, Cache-Eviction Safe) ====================
+function extractExtension(uriOrName: string, fallback: string): string {
+  const clean = (uriOrName || '').split('?')[0];
+  const m = clean.match(/\.([a-zA-Z0-9]{2,5})$/);
+  return m ? m[1].toLowerCase() : fallback;
+}
+
+export async function persistLocalMediaFile(
+  sourceUri: string,
+  subdir: 'images' | 'sounds',
+  prefix: string,
+  originalName?: string,
+): Promise<string> {
+  if (!sourceUri) return sourceUri;
+  const docDir = FileSystem.documentDirectory;
+  if (!docDir) return sourceUri;
+  // Already stored inside permanent demov1_media directory
+  if (sourceUri.includes('demov1_media/')) return sourceUri;
+  try {
+    const targetDir = `${docDir}demov1_media/${subdir}/`;
+    const info = await FileSystem.getInfoAsync(targetDir);
+    if (!info.exists) {
+      await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
+    }
+    const fallbackExt = subdir === 'images' ? 'jpg' : 'mp3';
+    const ext = extractExtension(originalName || sourceUri, fallbackExt);
+    const dest = `${targetDir}${prefix}_${Date.now()}.${ext}`;
+    await FileSystem.copyAsync({ from: sourceUri, to: dest });
+    return dest;
+  } catch {
+    return sourceUri;
+  }
+}
+
+export async function syncWidgetCustomSoundToNative(
+  soundId: string,
+  localUri: string,
+): Promise<string | null> {
+  if (!soundId || !localUri) return null;
+  const plainPath = localUri.replace(/^file:\/\//, '');
+  const ext = extractExtension(plainPath, 'mp3');
+  const fileName = `${soundId}.${ext}`;
+  try {
+    if (Platform.OS === 'ios' && NativeModules.Demov1WidgetModule?.syncWidgetCustomSound) {
+      await NativeModules.Demov1WidgetModule.syncWidgetCustomSound(fileName, plainPath);
+      return fileName;
+    }
+  } catch {}
+  return fileName;
+}
+
 export async function pickVideoForAudioExtraction(): Promise<{
   uri: string;
   fileName: string;
@@ -269,6 +320,8 @@ export async function pickVideoForAudioExtraction(): Promise<{
   });
   if (res.canceled || !res.assets?.[0]) return null;
   const asset = res.assets[0];
+  const fileName = asset.fileName || 'video_audio.mp4';
+  const persistedUri = await persistLocalMediaFile(asset.uri, 'sounds', 'vid', fileName);
   const durSec = Math.max(1, Number(((asset.duration || 15000) / 1000).toFixed(1)));
   const sizeBytes = asset.fileSize || 1200 * 1024;
   const sizeLabel =
@@ -276,8 +329,8 @@ export async function pickVideoForAudioExtraction(): Promise<{
       ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
       : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
   return {
-    uri: asset.uri,
-    fileName: asset.fileName || '相册视频提音.mp4',
+    uri: persistedUri,
+    fileName,
     totalDurSec: durSec,
     sizeLabel,
     sourceType: 'video',
@@ -297,14 +350,16 @@ export async function pickAudioFileForSound(): Promise<{
   });
   if (res.canceled || !res.assets?.[0]) return null;
   const asset = res.assets[0];
+  const fileName = asset.name || 'custom_audio.mp3';
+  const persistedUri = await persistLocalMediaFile(asset.uri, 'sounds', 'aud', fileName);
   const sizeBytes = asset.size || 800 * 1024;
   const sizeLabel =
     sizeBytes >= 1024 * 1024
       ? `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
       : `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
   return {
-    uri: asset.uri,
-    fileName: asset.name || '自定义音频.mp3',
+    uri: persistedUri,
+    fileName,
     totalDurSec: 30,
     sizeLabel,
     sourceType: 'audio',
@@ -325,6 +380,7 @@ export interface WidgetTaskItem {
   done: boolean;
   soundId: string;
   customSoundUri: string | null;
+  customSoundFileName: string | null;
   startSec: number;
   endSec: number;
 }
@@ -387,12 +443,15 @@ export function buildWidgetSnapshot(state: AppState, todayKey: string = formatDa
     topTasks: todayTasks.slice(0, 5).map((tk) => {
       const resolvedId = resolveTaskSound(state, tk);
       const custom = pro ? state.customSounds.find((cs) => cs.id === resolvedId) : undefined;
+      const customPath = custom ? custom.dataUrl.replace(/^file:\/\//, '') : null;
+      const customExt = customPath ? extractExtension(customPath, 'mp3') : 'mp3';
       return {
         id: tk.id,
         title: tk.title,
         done: isTaskCompletedOnDate(state, tk, todayKey),
         soundId: custom ? 'custom' : resolvedId,
-        customSoundUri: custom ? custom.dataUrl.replace(/^file:\/\//, '') : null,
+        customSoundUri: customPath,
+        customSoundFileName: custom ? `${custom.id}.${customExt}` : null,
         startSec: custom ? custom.startSec : 0,
         endSec: custom ? custom.endSec : 5,
       };

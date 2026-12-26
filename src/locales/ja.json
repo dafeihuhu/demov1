@@ -232,6 +232,10 @@
   "listLife": "日常",
   "listStudy": "学習",
   "pickTimeTitle": "時間を選択",
+  "pickDateTitle": "日付を選択",
+  "invalidDateToast": "有効な日付を選択してください（YYYY-MM-DD）",
+  "startFreeTrial": "3日間無料トライアルを開始",
+  "freeTrialTag": "3日間無料体験",
   "widgetBgImageBtn": "カスタム背景画像",
   "widgetClearBgBtn": "背景画像をクリア",
   "doneBtn": "完了"

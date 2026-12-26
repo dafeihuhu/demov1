@@ -64,6 +64,7 @@ export interface SheetCommonProps {
   setActiveSheet: (sheet: ActiveSheetType) => void;
   showToast: (msg: string) => void;
   openWheelModal: (target: 'pomodoro' | 'shortBreak' | 'countdown', title: string, initial: number) => void;
+  openDateModal: (initialDate: string, onConfirm: (dateKey: string) => void) => void;
   openTimeModal: (initialTime: string, onConfirm: (hhmm: string) => void) => void;
   openCenterModal: (type: 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe') => void;
   playSoundById: (soundId: string) => void;

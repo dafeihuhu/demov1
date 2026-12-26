@@ -5,6 +5,7 @@ import { computeImageTransform, RGB } from '../core/engine';
 
 const rgbToCss = (c: RGB) => `rgb(${c.r}, ${c.g}, ${c.b})`;
 import {
+  persistLocalMediaFile,
   pickAudioFileForSound,
   pickVideoForAudioExtraction,
   playTrimmedAudioRange,
@@ -62,7 +63,7 @@ export const ThemeBgSheet: React.FC<ThemeBgProps> = ({
       quality: 0.85,
     });
     if (res.canceled || !res.assets?.[0]?.uri) return;
-    const uri = res.assets[0].uri;
+    const uri = await persistLocalMediaFile(res.assets[0].uri, 'images', 'pagebg', res.assets[0].fileName || undefined);
     updateState((p) => ({
       ...p,
       theme: {
@@ -305,7 +306,7 @@ export const BgAdjustSheet: React.FC<BgAdjustProps> = ({
         </View>
       </View>
 
-      <View style={s.whiteCardPad}>
+      <View style={localStyles.compactSliderCard}>
         <SingleSlider
           label={tr('bgBlur')}
           valueText={`${draft.blur}`}
@@ -771,15 +772,22 @@ const localStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   phonePreview: {
-    width: 120,
-    height: 260,
-    borderRadius: 22,
+    width: 92,
+    height: 184,
+    borderRadius: 18,
     overflow: 'hidden',
     backgroundColor: '#EAECE8',
     borderWidth: 2,
     borderColor: '#1A1A1A',
     justifyContent: 'center',
-    padding: 12,
+    padding: 9,
+  },
+  compactSliderCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 2,
   },
   nameInputWrap: {
     position: 'relative',
@@ -804,9 +812,9 @@ const localStyles = StyleSheet.create({
     backgroundColor: '#EAECE8',
   },
   portholePreview: {
-    width: 150,
-    height: 150,
-    borderRadius: 75,
+    width: 132,
+    height: 132,
+    borderRadius: 66,
     overflow: 'hidden',
     backgroundColor: '#DCE8F5',
     borderWidth: 2,

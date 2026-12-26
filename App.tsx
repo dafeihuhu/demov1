@@ -17,7 +17,6 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Audio } from 'expo-av';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -26,26 +25,37 @@ import {
   AppState,
   canCreateOpenTask,
   computeCalendarStreak,
+  computeFocusElapsedSeconds,
   computeImageTransform,
   createDefaultState,
   doesTaskOccurOnDate,
   formatDateKey,
   formatRepeatTag,
+  getFocusTotalSeconds,
   isDayAllCompleted,
   isProActive,
   isTaskCompletedOnDate,
+  isValidDateKey,
   offsetDateKey,
+  reconcileFocusTimer,
   resolveTaskSound,
   TaskItem,
   toggleTaskCompleteInState,
 } from './src/core/engine';
+import {
+  applyWidgetToggleDeltas,
+  enqueuePersistAppState,
+  loadPersistedAppState,
+} from './src/core/persistence';
 import { formatLocaleDate, LANGUAGE_OPTIONS, t } from './src/i18n';
 import {
   consumePendingWidgetToggles,
+  persistLocalMediaFile,
   playBuiltinSound,
   playTrimmedAudioRange,
   syncDailyReminderNotifications,
   syncOfflineEntitlementAndClock,
+  syncWidgetCustomSoundToNative,
   syncWidgetSnapshot,
 } from './src/bridges/nativeModules';
 import { HeartIcon } from './src/components/HeartIcon';
@@ -63,6 +73,7 @@ import {
   StopIcon,
 } from './src/components/Icons';
 import { SpringBottomSheet } from './src/components/SpringBottomSheet';
+import { WheelDateModal } from './src/components/WheelDateModal';
 import { WheelDurationModal } from './src/components/WheelDurationModal';
 import { WheelTimeModal } from './src/components/WheelTimeModal';
 import {
@@ -97,7 +108,6 @@ import {
   WidgetsSheet,
 } from './src/sheets/SettingsSheets';
 
-const STORAGE_KEY = '@demov1_final_mobile_state_v1';
 const TODAY_KEY = formatDateKey();
 const YESTERDAY_KEY = offsetDateKey(-1);
 const SCREEN_WIDTH = Dimensions.get('window').width;
@@ -115,12 +125,6 @@ function sanitizeSoundName(raw: string): string {
     return 'Audio';
   }
   return base.length > 20 ? base.slice(0, 20) : base;
-}
-
-function getFocusTotalSeconds(focus: AppState['focus']): number {
-  if (focus.mode === 'countdown') return Math.max(1, focus.customCountdownMin) * 60;
-  if (focus.phase === 'shortBreak') return Math.max(1, focus.shortBreakMin) * 60;
-  return Math.max(1, focus.pomodoroMin) * 60;
 }
 
 function AppInner() {
@@ -172,6 +176,12 @@ function AppInner() {
     initial: number;
   }>({ visible: false, target: 'pomodoro', title: '', initial: 25 });
 
+  const [dateModal, setDateModal] = useState<{
+    visible: boolean;
+    initialDate: string;
+    onConfirm: ((dateKey: string) => void) | null;
+  }>({ visible: false, initialDate: TODAY_KEY, onConfirm: null });
+
   const [timeModal, setTimeModal] = useState<{
     visible: boolean;
     initialTime: string;
@@ -182,12 +192,22 @@ function AppInner() {
     null | 'exitFocus' | 'timerEnded' | 'checkUpdate' | 'unsubscribe'
   >(null);
 
-  const [focusRunning, setFocusRunning] = useState(false);
-  const [focusElapsedSec, setFocusElapsedSec] = useState(0);
+  const [nowTickTs, setNowTickTs] = useState(() => Date.now());
   const [tabbarWidth, setTabbarWidth] = useState(SCREEN_WIDTH - 46);
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
+  const isHydratedRef = useRef(false);
+  const hydrationReadFailedRef = useRef(false);
+  const lastTickSecRef = useRef(-1);
   const tabAnim = useRef(new Animated.Value(0)).current;
   const focusAudioRef = useRef<Audio.Sound | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const focusRunning = state.focus.running;
+  const focusElapsedSec = useMemo(
+    () => computeFocusElapsedSeconds(state.focus, nowTickTs),
+    [state.focus, nowTickTs],
+  );
 
   const tr = useCallback((key: string): string => String(t(key, state.lang)), [state.lang]);
   const proActive = useMemo(() => isProActive(state), [state]);
@@ -199,12 +219,13 @@ function AppInner() {
   }, []);
 
   const updateState = useCallback((updater: (prev: AppState) => AppState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+    const next = updater(stateRef.current);
+    stateRef.current = next;
+    setState(next);
+    if (isHydratedRef.current && !hydrationReadFailedRef.current) {
+      enqueuePersistAppState(next);
       syncWidgetSnapshot(next).catch(() => {});
-      return next;
-    });
+    }
   }, []);
 
   // Handle Android back button for centered overlay dialogs
@@ -227,55 +248,98 @@ function AppInner() {
     };
   }, []);
 
-  // Apply any task check-offs made directly from Android/iOS home screen widget
-  const applyPendingWidgetToggles = useCallback(async (baseState: AppState): Promise<AppState> => {
-    const toggles = await consumePendingWidgetToggles();
-    if (!toggles.length) return baseState;
-    let cur = baseState;
-    for (const tg of toggles) {
-      const target = cur.tasks.find((tk) => tk.id === tg.taskId);
-      if (!target) continue;
-      const dk = tg.dateKey || TODAY_KEY;
-      const alreadyDone = isTaskCompletedOnDate(cur, target, dk);
-      if (alreadyDone !== tg.done) {
-        const res = toggleTaskCompleteInState(cur, tg.taskId, dk);
-        if (!res.blockedByQuota) {
-          cur = res.nextState;
-        }
-      }
-    }
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(cur)).catch(() => {});
-    syncWidgetSnapshot(cur).catch(() => {});
-    return cur;
-  }, []);
-
-  // Hydrate persisted state & run offline entitlement/clock integrity check
+  // Race-Free Hydration & Foreground Delta Sync (Eliminates D1 cold-start overwrite & handles D3 background settlement)
   useEffect(() => {
+    let mounted = true;
     (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        const base = raw ? { ...createDefaultState(TODAY_KEY), ...JSON.parse(raw) } : createDefaultState(TODAY_KEY);
-        const verified = await syncOfflineEntitlementAndClock(base);
-        const synced = await applyPendingWidgetToggles(verified);
-        tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(synced.tab)));
-        setState(synced);
-      } catch {
-        setState(createDefaultState(TODAY_KEY));
+      const hydrated = await loadPersistedAppState(TODAY_KEY);
+      if (!mounted) return;
+      hydrationReadFailedRef.current = hydrated.readFailed;
+
+      let cur = await syncOfflineEntitlementAndClock(hydrated.state);
+      const pendingToggles = await consumePendingWidgetToggles();
+      const widgetRes = applyWidgetToggleDeltas(cur, pendingToggles, TODAY_KEY);
+      cur = widgetRes.nextState;
+
+      const now = Date.now();
+      const focusRes = reconcileFocusTimer(cur, now);
+      cur = focusRes.nextState;
+
+      if (!mounted) return;
+      stateRef.current = cur;
+      isHydratedRef.current = true;
+      setNowTickTs(now);
+      tabAnim.setValue(Math.max(0, TAB_ORDER.indexOf(cur.tab)));
+      setState(cur);
+
+      if (!hydrated.readFailed && (widgetRes.changed || focusRes.justCompleted || hydrated.fromStorage)) {
+        if (widgetRes.changed || focusRes.justCompleted) {
+          enqueuePersistAppState(cur);
+        }
+        syncWidgetSnapshot(cur).catch(() => {});
+      }
+      if (focusRes.justCompleted) {
+        if (cur.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
+        if (!cur.focus.silentRemind) setCenterModal('timerEnded');
       }
     })();
 
     const sub = RNAppState.addEventListener('change', async (nextStatus) => {
-      if (nextStatus === 'active') {
-        setState((prev) => {
-          syncOfflineEntitlementAndClock(prev)
-            .then((v) => applyPendingWidgetToggles(v))
-            .then((finalState) => setState(finalState));
-          return prev;
-        });
+      if (nextStatus !== 'active' || !isHydratedRef.current) return;
+      const baseAtResume = stateRef.current;
+      const [verified, pendingToggles] = await Promise.all([
+        syncOfflineEntitlementAndClock(baseAtResume),
+        consumePendingWidgetToggles(),
+      ]);
+      if (!mounted) return;
+
+      const latest = stateRef.current;
+      let merged: AppState = {
+        ...latest,
+        entitlement: {
+          ...latest.entitlement,
+          lastSeenTs: Math.max(latest.entitlement.lastSeenTs || 0, verified.entitlement.lastSeenTs || 0),
+          clockTampered: latest.entitlement.clockTampered || verified.entitlement.clockTampered,
+          expired: latest.entitlement.expired || verified.entitlement.expired,
+          tier: verified.entitlement.expired ? 'free' : latest.entitlement.tier,
+        },
+      };
+      let changed =
+        merged.entitlement.expired !== latest.entitlement.expired ||
+        merged.entitlement.clockTampered !== latest.entitlement.clockTampered ||
+        merged.entitlement.lastSeenTs !== latest.entitlement.lastSeenTs;
+
+      const widgetRes = applyWidgetToggleDeltas(merged, pendingToggles, TODAY_KEY);
+      if (widgetRes.changed) {
+        merged = widgetRes.nextState;
+        changed = true;
+      }
+
+      const now = Date.now();
+      setNowTickTs(now);
+      const focusRes = reconcileFocusTimer(merged, now);
+      if (focusRes.justCompleted) {
+        merged = focusRes.nextState;
+        changed = true;
+        if (merged.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
+        if (!merged.focus.silentRemind) setCenterModal('timerEnded');
+      }
+
+      if (changed) {
+        stateRef.current = merged;
+        setState(merged);
+        if (!hydrationReadFailedRef.current) {
+          enqueuePersistAppState(merged);
+          syncWidgetSnapshot(merged).catch(() => {});
+        }
       }
     });
-    return () => sub.remove();
-  }, [applyPendingWidgetToggles]);
+
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
 
   // Sync Daily Reminder local notifications (debounced 400ms to prevent rapid keystroke alarm races)
   useEffect(() => {
@@ -334,49 +398,35 @@ function AppInner() {
     };
   }, [focusRunning, state.focus.musicMode, state.focus.customMusicUrl]);
 
-  // Focus timer tick loop
+  // Wall-clock Focus timer tick loop (zero background drift; settles automatically on completion)
   useEffect(() => {
-    if (!focusRunning) return;
-    const timer = setInterval(() => {
-      if (state.focus.musicMode === 'tick') {
+    if (!focusRunning) {
+      lastTickSecRef.current = -1;
+      return;
+    }
+    const tick = () => {
+      const now = Date.now();
+      setNowTickTs(now);
+      const curState = stateRef.current;
+      if (!curState.focus.running) return;
+      const elapsed = computeFocusElapsedSeconds(curState.focus, now);
+      if (curState.focus.musicMode === 'tick' && elapsed !== lastTickSecRef.current) {
+        lastTickSecRef.current = elapsed;
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       }
-      setFocusElapsedSec((prev) => {
-        const next = prev + 1;
-        if (state.focus.mode !== 'countup') {
-          const totalSec = getFocusTotalSeconds(state.focus);
-          if (next >= totalSec) {
-            setFocusRunning(false);
-            const minsEarned = Math.max(1, Math.round(totalSec / 60));
-            if (state.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
-            updateState((p) => {
-              const nextPhase =
-                p.focus.mode === 'pomodoro'
-                  ? p.focus.phase === 'focus'
-                    ? 'shortBreak'
-                    : 'focus'
-                  : 'focus';
-              return {
-                ...p,
-                focus: {
-                  ...p.focus,
-                  todayFocusMin: p.focus.todayFocusMin + (p.focus.phase === 'focus' ? minsEarned : 0),
-                  weekFocusMin: p.focus.weekFocusMin + (p.focus.phase === 'focus' ? minsEarned : 0),
-                  phase: nextPhase,
-                },
-              };
-            });
-            if (!state.focus.silentRemind) {
-              setCenterModal('timerEnded');
-            }
-            return 0;
-          }
+      const res = reconcileFocusTimer(curState, now);
+      if (res.justCompleted) {
+        if (curState.focus.vibrate) Vibration.vibrate([0, 250, 120, 250]);
+        updateState(() => res.nextState);
+        if (!curState.focus.silentRemind) {
+          setCenterModal('timerEnded');
         }
-        return next;
-      });
-    }, 1000);
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, [focusRunning, state.focus, updateState]);
+  }, [focusRunning, updateState]);
 
   const playSoundById = useCallback(
     (soundId: string) => {
@@ -438,6 +488,11 @@ function AppInner() {
       showToast(tr('enterTaskTitle'));
       return;
     }
+    const rawDate = (taskDraft.date || '').trim();
+    if (rawDate && !isValidDateKey(rawDate)) {
+      showToast(tr('invalidDateToast'));
+      return;
+    }
     if (!taskDraft.editingTaskId && !canCreateOpenTask(state, 1)) {
       showToast(tr('limitReachedToast'));
       setActiveSheet('paywall');
@@ -454,7 +509,7 @@ function AppInner() {
                   title,
                   desc: taskDraft.desc.trim(),
                   listId: taskDraft.listId,
-                  dueDate: taskDraft.date || null,
+                  dueDate: rawDate || null,
                   dueTime: taskDraft.time || null,
                   sound: taskDraft.sound,
                   repeat: taskDraft.repeat,
@@ -469,7 +524,7 @@ function AppInner() {
         listId: taskDraft.listId,
         title,
         desc: taskDraft.desc.trim(),
-        dueDate: taskDraft.date || TODAY_KEY,
+        dueDate: rawDate || TODAY_KEY,
         dueTime: taskDraft.time || null,
         repeat: taskDraft.repeat,
         repeatCustom: taskDraft.repeat === 'custom' ? taskDraft.repeatCustom : null,
@@ -579,6 +634,12 @@ function AppInner() {
     : undefined;
   const pageBgSolid =
     pg.mode === 'solid' ? `rgb(${pg.solid.r}, ${pg.solid.g}, ${pg.solid.b})` : '#F8F8F8';
+  const solidLum =
+    pg.mode === 'solid' ? 0.299 * pg.solid.r + 0.587 * pg.solid.g + 0.114 * pg.solid.b : 248;
+  const statusBarStyle: 'light-content' | 'dark-content' =
+    (pg.mode === 'solid' && solidLum < 140) || (hasPhotoBg && (pg.lightMask ?? 25) < 25)
+      ? 'light-content'
+      : 'dark-content';
 
   const portholeBg = state.focus.portholeTheme;
   const portholeTf = computeImageTransform(portholeBg);
@@ -602,6 +663,9 @@ function AppInner() {
     openWheelModal: (target, title, initial) => {
       setActiveSheet(null);
       setWheelModal({ visible: true, target, title, initial });
+    },
+    openDateModal: (initialDate, onConfirm) => {
+      setDateModal({ visible: true, initialDate: isValidDateKey(initialDate) ? initialDate : TODAY_KEY, onConfirm });
     },
     openTimeModal: (initialTime, onConfirm) => {
       setTimeModal({ visible: true, initialTime: initialTime || getCurrentTimeHHMM(), onConfirm });
@@ -688,6 +752,7 @@ function AppInner() {
                 dataUrl: trimDraft.uri,
               };
               updateState((p) => ({ ...p, customSounds: [item, ...p.customSounds] }));
+              syncWidgetCustomSoundToNative(newId, trimDraft.uri).catch(() => {});
               showToast(tr('soundSavedToast'));
               if (useNow && returnToTaskEditorAfterTrim) {
                 setTaskDraft((p) => ({ ...p, sound: newId }));
@@ -770,7 +835,7 @@ function AppInner() {
 
   return (
     <View style={[styles.screen, { backgroundColor: pageBgSolid, paddingTop: insets.top }]}>
-      <StatusBar barStyle="dark-content" translucent backgroundColor="transparent" />
+      <StatusBar barStyle={statusBarStyle} translucent backgroundColor="transparent" />
 
       {/* Global Background Layer across all 4 tabs */}
       {pg.mode === 'image' && pg.imageData && proActive && (
@@ -887,7 +952,16 @@ function AppInner() {
                   <Text style={styles.metaText}>{tr('noTasks')}</Text>
                 </View>
               ) : (
-                visibleTodoTasks.map((tk) => renderTaskCard(tk, TODAY_KEY))
+                visibleTodoTasks.map((tk) => {
+                  const displayDateKey =
+                    state.todoFilter === 'open' &&
+                    (!tk.repeat || tk.repeat === 'none') &&
+                    tk.dueDate &&
+                    isValidDateKey(tk.dueDate)
+                      ? tk.dueDate
+                      : TODAY_KEY;
+                  return renderTaskCard(tk, displayDateKey);
+                })
               )}
             </View>
           </View>
@@ -938,9 +1012,18 @@ function AppInner() {
                     key={m}
                     style={[styles.modePill, active && styles.modePillActive]}
                     onPress={() => {
-                      setFocusRunning(false);
-                      setFocusElapsedSec(0);
-                      updateState((p) => ({ ...p, focus: { ...p.focus, mode: m, phase: 'focus' } }));
+                      updateState((p) => ({
+                        ...p,
+                        focus: {
+                          ...p.focus,
+                          mode: m,
+                          phase: 'focus',
+                          running: false,
+                          startedAtTs: null,
+                          accumulatedSec: 0,
+                          elapsedSeconds: 0,
+                        },
+                      }));
                     }}
                   >
                     <Text style={[styles.modePillText, active && styles.modePillTextActive]}>{label}</Text>
@@ -974,7 +1057,13 @@ function AppInner() {
                   quality: 0.85,
                 });
                 if (!res.canceled && res.assets?.[0]?.uri) {
-                  openBgAdjust(res.assets[0].uri, 'porthole');
+                  const persisted = await persistLocalMediaFile(
+                    res.assets[0].uri,
+                    'images',
+                    'porthole',
+                    res.assets[0].fileName || undefined,
+                  );
+                  openBgAdjust(persisted, 'porthole');
                 }
               }}
             >
@@ -1009,23 +1098,29 @@ function AppInner() {
               )}
             </TouchableOpacity>
 
-            {state.focus.mode === 'countdown' && !focusRunning && (
-              <TouchableOpacity
-                style={styles.filterPillActive}
-                onPress={() =>
-                  setWheelModal({
-                    visible: true,
-                    target: 'countdown',
-                    title: tr('customMinBtn'),
-                    initial: state.focus.customCountdownMin,
-                  })
-                }
-              >
-                <Text style={[styles.filterPillText, styles.filterPillTextActive, { paddingHorizontal: 14, paddingVertical: 6 }]}>
-                  {tr('customMinBtn')}: {state.focus.customCountdownMin} {tr('minUnit')}
-                </Text>
-              </TouchableOpacity>
-            )}
+            <View
+              style={styles.countdownPillSlot}
+              pointerEvents={state.focus.mode === 'countdown' && !focusRunning ? 'auto' : 'none'}
+            >
+              {state.focus.mode === 'countdown' && (
+                <TouchableOpacity
+                  style={[styles.filterPillActive, focusRunning && { opacity: 0 }]}
+                  disabled={focusRunning}
+                  onPress={() =>
+                    setWheelModal({
+                      visible: true,
+                      target: 'countdown',
+                      title: tr('customMinBtn'),
+                      initial: state.focus.customCountdownMin,
+                    })
+                  }
+                >
+                  <Text style={[styles.filterPillText, styles.filterPillTextActive, { paddingHorizontal: 14, paddingVertical: 6 }]}>
+                    {tr('customMinBtn')}: {state.focus.customCountdownMin} {tr('minUnit')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
 
             {/* 3 Circular Focus Controls (Pure SVG Icons) */}
             <View style={styles.focusControls}>
@@ -1038,7 +1133,33 @@ function AppInner() {
 
               <TouchableOpacity
                 style={styles.ctrlMain}
-                onPress={() => setFocusRunning((r) => !r)}
+                onPress={() => {
+                  const now = Date.now();
+                  setNowTickTs(now);
+                  updateState((p) => {
+                    if (p.focus.running) {
+                      const acc = computeFocusElapsedSeconds(p.focus, now);
+                      return {
+                        ...p,
+                        focus: {
+                          ...p.focus,
+                          running: false,
+                          startedAtTs: null,
+                          accumulatedSec: acc,
+                          elapsedSeconds: acc,
+                        },
+                      };
+                    }
+                    return {
+                      ...p,
+                      focus: {
+                        ...p.focus,
+                        running: true,
+                        startedAtTs: now,
+                      },
+                    };
+                  });
+                }}
               >
                 {focusRunning ? <PauseIcon size={24} color="#FFFFFF" /> : <PlayIcon size={24} color="#FFFFFF" />}
               </TouchableOpacity>
@@ -1407,14 +1528,35 @@ function AppInner() {
         onConfirm={(val) => {
           setWheelModal((p) => ({ ...p, visible: false }));
           updateState((p) => {
+            const resetTimer = {
+              running: false,
+              startedAtTs: null,
+              accumulatedSec: 0,
+              elapsedSeconds: 0,
+            };
             if (wheelModal.target === 'pomodoro') {
-              return { ...p, focus: { ...p.focus, pomodoroMin: val } };
+              return { ...p, focus: { ...p.focus, ...resetTimer, pomodoroMin: val } };
             }
             if (wheelModal.target === 'shortBreak') {
-              return { ...p, focus: { ...p.focus, shortBreakMin: val } };
+              return { ...p, focus: { ...p.focus, ...resetTimer, shortBreakMin: val } };
             }
-            return { ...p, focus: { ...p.focus, customCountdownMin: val } };
+            return { ...p, focus: { ...p.focus, ...resetTimer, customCountdownMin: val } };
           });
+        }}
+      />
+
+      {/* Wheel Date Picker Modal (YYYY-MM-DD, White Card) */}
+      <WheelDateModal
+        visible={dateModal.visible}
+        title={tr('pickDateTitle')}
+        initialDate={dateModal.initialDate}
+        cancelLabel={tr('cancel')}
+        saveLabel={tr('save')}
+        onCancel={() => setDateModal((p) => ({ ...p, visible: false, onConfirm: null }))}
+        onConfirm={(dateKey) => {
+          const cb = dateModal.onConfirm;
+          setDateModal((p) => ({ ...p, visible: false, onConfirm: null }));
+          if (cb) cb(dateKey);
         }}
       />
 
@@ -1456,19 +1598,20 @@ function AppInner() {
                 <TouchableOpacity
                   style={styles.centerBtnAccent}
                   onPress={() => {
-                    const mins = Math.floor(focusElapsedSec / 60);
-                    if (mins > 0) {
-                      updateState((p) => ({
-                        ...p,
-                        focus: {
-                          ...p.focus,
-                          todayFocusMin: p.focus.todayFocusMin + mins,
-                          weekFocusMin: p.focus.weekFocusMin + mins,
-                        },
-                      }));
-                    }
-                    setFocusRunning(false);
-                    setFocusElapsedSec(0);
+                    const elapsed = computeFocusElapsedSeconds(stateRef.current.focus, Date.now());
+                    const mins = Math.floor(elapsed / 60);
+                    updateState((p) => ({
+                      ...p,
+                      focus: {
+                        ...p.focus,
+                        running: false,
+                        startedAtTs: null,
+                        accumulatedSec: 0,
+                        elapsedSeconds: 0,
+                        todayFocusMin: p.focus.todayFocusMin + mins,
+                        weekFocusMin: p.focus.weekFocusMin + mins,
+                      },
+                    }));
                     setCenterModal(null);
                   }}
                 >
@@ -1623,6 +1766,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   phaseHint: { fontSize: 13, color: '#FFFFFF', fontWeight: '600', marginTop: 4 },
+  countdownPillSlot: { minHeight: 38, justifyContent: 'center', alignItems: 'center' },
   focusControls: { flexDirection: 'row', alignItems: 'center', gap: 22, marginTop: 6 },
   ctrlSm: {
     width: 48,
