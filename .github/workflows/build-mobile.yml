@@ -4,6 +4,21 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      ios_runner:
+        description: 'macOS runner pool for iOS build'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-latest
+      skip_android:
+        description: 'Skip Android APK build (iOS only)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   test-core-engine:
@@ -22,6 +37,7 @@ jobs:
   build-android-apk:
     name: Build Android Release APK
     needs: test-core-engine
+    if: ${{ !inputs.skip_android }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +76,7 @@ jobs:
   build-ios-unsigned-ipa:
     name: Build iOS Unsigned IPA (For Self-Signing)
     needs: test-core-engine
-    runs-on: macos-latest
+    runs-on: ${{ inputs.ios_runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
