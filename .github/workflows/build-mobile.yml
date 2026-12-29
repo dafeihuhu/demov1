@@ -8,11 +8,11 @@ on:
       ios_runner:
         description: 'macOS runner pool for iOS build'
         required: false
-        default: 'macos-15'
+        default: 'macos-15-intel'
         type: choice
         options:
-          - macos-15
           - macos-15-intel
+          - macos-15
           - macos-latest
       skip_android:
         description: 'Skip Android APK build (iOS only)'
@@ -76,7 +76,7 @@ jobs:
   build-ios-unsigned-ipa:
     name: Build iOS Unsigned IPA (For Self-Signing)
     needs: test-core-engine
-    runs-on: ${{ inputs.ios_runner || 'macos-15' }}
+    runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
